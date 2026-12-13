@@ -1,0 +1,237 @@
+═══════════════════════════════════════════════════════════════
+  BACA-FITUR.txt — Daftar lengkap fitur + cara pakai (ECLIPSE BOT)
+═══════════════════════════════════════════════════════════════
+
+Isi paket
+---------
+bot.py              kode utama bot
+features/           modul fitur (menu, tools, AI, kreatif, keamanan, data)
+requirements.txt    daftar dependensi python
+ai_key.example      contoh isi API key untuk fitur AI
+admins.txt.example  contoh isi daftar admin
+token.txt           token bot (JANGAN dibagikan ke siapa pun)
+
+Cara menjalankan
+----------------
+1) pip install -r requirements.txt
+2) taruh token di token.txt  (atau set env BOT_TOKEN)
+3) python3 bot.py
+
+Kalau pakai server/VPS, jalankan lewat systemd/screen supaya hidup terus.
+Batas aman RAM: 256 MB sudah cukup.
+
+═══════════════════════════════════════════════════════════════
+1. MENU UTAMA
+═══════════════════════════════════════════════════════════════
+/menu      tampilkan menu tombol
+/help      sama dengan /menu
+/id        lihat chat_id kamu
+/profile   profil + statistik pemakaian
+/leaderboard  peringkat user paling aktif
+/admin     panel admin (hanya untuk ID yang terdaftar)
+
+Menu tombol berisi: Tools, Kreatif, AI Tools, Premium, Downloader, Keamanan.
+
+═══════════════════════════════════════════════════════════════
+2. DOWNLOADER (fitur lama, tetap jalan semua)
+═══════════════════════════════════════════════════════════════
+- Kirim link video/audio (YouTube, TikTok, IG, FB, X, Threads, Reddit,
+  Vimeo, Dailymotion, Twitch, SoundCloud, Telegram, ratusan situs lain)
+- Bot tampilkan pilihan: resolusi 144p–4K, MP3 192k, subtitle, playlist
+- Link file langsung (.mp4 .mkv .mp3 dari CDN) juga bisa, termasuk yang
+  diproteksi Referer
+- /mp3 <link>   langsung ambil audio
+- Batas kirim Telegram 49 MB per file
+
+═══════════════════════════════════════════════════════════════
+3. TOOLS (tanpa API key, langsung jalan)
+═══════════════════════════════════════════════════════════════
+🔑 Generator password
+   Tombol panjang 12/16/24/32, atau angka saja / huruf saja.
+   Bot menampilkan password acak + nilai kekuatannya.
+
+📱 QR Code Generator
+   Kirim teks atau link → bot balas gambar QR (PNG).
+
+🔗 Shortlink Generator
+   Kirim link → bot pendekkan lewat is.gd / v.gd / TinyURL.
+
+🧮 Kalkulator
+   Kirim ekspresi, contoh:  (1250*3)+15    sqrt(144)*2    sin(pi/2)
+   Mendukung + - * / % ** kurung, dan fungsi matematika (sqrt, log, sin,
+   cos, tan, round, abs, min, max...).
+
+🔤 Konversi teks
+   HURUF BESAR · huruf kecil · Huruf Kapital · balik teks ·
+   Base64 encode/decode · Hex encode/decode · URL encode/decode ·
+   Biner · statistik teks (jumlah kata/karakter/baris).
+
+🔎 Cari info (Pencarian)
+   Kirim kata kunci → bot tampilkan hasil + link.
+   Sumber: Google Custom Search (kalau key diisi), lalu Bing, lalu Wikipedia.
+
+📄 Analisis file
+   Kirim file .txt / .pdf / .docx → bot tampilkan jenis file, ukuran,
+   jumlah baris/kata/karakter, isi awal, dan (kalau AI aktif) ringkasannya.
+
+📥 Info link
+   Tombol untuk panduan downloader.
+
+═══════════════════════════════════════════════════════════════
+4. AI TOOLS (jalan tanpa API key — mode gratis)
+═══════════════════════════════════════════════════════════════
+🌐 Terjemah     /translate <teks>
+📝 Ringkas      /summarize <teks>   (bisa juga kirim file)
+💻 Coding       /code <permintaan>  (HTML, Python, JavaScript, dll)
+📰 Artikel      tombol Artikel → kirim topik
+💡 Brainstorm   tombol Brainstorm → kirim topik
+🧩 Pecah soal   tombol Pecah soal → kirim soal
+🖼️ Analisis gambar  kirim foto apa saja → bot jelaskan isinya
+
+Semua hasil AI masuk riwayat (khusus member premium).
+
+═══════════════════════════════════════════════════════════════
+5. KREATIF (butuh API key gambar)
+═══════════════════════════════════════════════════════════════
+🎨 AI Image     /imagine <deskripsi>
+🏷️ Logo maker   tombol Logo → deskripsi logo
+🌸 Anime        tombol Anime → deskripsi
+📰 Poster maker tombol Poster → deskripsi
+🎬 Thumbnail    tombol Thumbnail → deskripsi
+✂️ Hapus background (remove.bg)
+   Kirim foto → bot balas PNG transparan. Butuh REMOVEBG_KEY.
+
+Ukuran gambar default 1024x1024.
+
+═══════════════════════════════════════════════════════════════
+6. PREMIUM
+═══════════════════════════════════════════════════════════════
+Fitur premium:
+- Riwayat percakapan (50 interaksi terakhir)
+- Jawaban AI lebih panjang & detail
+- Prioritas antrean AI
+- Persona AI custom (bisa diatur admin)
+
+Aktivasi: admin menjalankan  /premium <ID_USER> on
+Matikan:       /premium <ID_USER> off
+Cek status:    tombol 👑 Status premium
+
+═══════════════════════════════════════════════════════════════
+7. KEAMANAN (otomatis, tidak perlu diatur)
+═══════════════════════════════════════════════════════════════
+✅ Verifikasi user baru     — sekali tekan tombol "Saya bukan robot"
+✅ Anti-spam                — maks 25 pesan/menit per user
+✅ Anti-flood               — pesan identik 4x beruntun → dibisukan 45 detik
+✅ Rate limit               — pembatasan otomatis per user
+✅ User blacklist           — /ban <ID> [alasan] · /unban <ID>
+✅ Admin whitelist          — hanya ID di admins.txt yang bisa perintah admin
+✅ Log aktivitas            — semua kejadian tercatat, lihat /log
+
+═══════════════════════════════════════════════════════════════
+8. FITUR AI — OTOMATIS JALAN (mode gratis)
+═══════════════════════════════════════════════════════════════
+Fitur AI (Terjemah, Ringkas, Coding, Artikel, Brainstorm, Pecah
+soal, AI Image/Logo/Anime/Poster/Thumbnail) sudah langsung jalan
+tanpa perlu daftar apa pun — bot pakai jalur gratis.
+
+Batas mode gratis:
+- ±1 jawaban setiap 45 detik (kalau kena batas, bot menunggu
+  otomatis lalu menjawab; kalau masih penuh, coba lagi sebentar)
+- Kualitas jawaban lebih sederhana
+- Analisis gambar (kirim foto) BELUM bisa di mode gratis
+
+Biar tanpa batas (opsional, sekali set):
+1) Salin ai_key.example jadi ai_key.txt
+2) Isi:
+       AI_API_KEY=sk-xxxxxxxx
+   Opsional (kalau bukan OpenAI):
+       AI_BASE_URL=https://api.openai.com/v1
+       AI_MODEL=gpt-4o-mini
+       IMAGE_MODEL=gpt-image-1
+3) Jalankan ulang bot.
+
+Semua layanan yang kompatibel OpenAI bisa dipakai — termasuk yang
+ada paket gratisnya (Groq, OpenRouter, Gemini OpenAI-endpoint, dll).
+Cukup ganti AI_BASE_URL + AI_MODEL sesuai layanan itu.
+
+═══════════════════════════════════════════════════════════════
+9. DAFTARKAN ADMIN
+═══════════════════════════════════════════════════════════════
+CARA CEPAT (kalau belum ada admin sama sekali):
+   Kirim /admin ke bot → kamu otomatis jadi admin pertama.
+
+CARA MANUAL:
+1) Kirim /id ke bot → salin angkanya
+2) Salin admins.txt.example jadi admins.txt
+3) Tulis ID kamu di situ (satu per baris)
+4) Jalankan ulang bot
+
+Perintah admin:
+/admin           panel admin
+/users           daftar user teraktif
+/log             log aktivitas terakhir
+/ban <ID>        blokir user
+/unban <ID>      buka blokir
+/premium <ID> on|off   aktifkan premium
+/bc <teks>       kirim pengumuman ke semua user
+
+═══════════════════════════════════════════════════════════════
+10. DATA
+═══════════════════════════════════════════════════════════════
+Semua data disimpan di data/bot.db (SQLite):
+users, activity, history, blacklist, settings.
+File ini jangan dihapus kalau mau riwayat & user tetap ada.
+
+═══════════════════════════════════════════════════════════════
+MASALAH UMUM
+═══════════════════════════════════════════════════════════════
+Bot diam setelah update
+  → pastikan token di token.txt benar, cek log di terminal.
+Fitur AI jawab "mode gratis penuh"
+  → jalur gratis dibatasi (±1 permintaan / 45 detik). Bot menunggu sendiri, coba lagi sebentar.
+  → mau tanpa batas: isi ai_key.txt lalu jalankan ulang bot.
+Tombol tidak merespon
+  → kirim /menu lagi untuk menyegarkan tombol.
+Situs downloader tiba-tiba error
+  → pip install -U yt-dlp lalu restart bot.
+
+═══════════════════════════════════════════════════════════════
+11. GET KEY + GERBANG KEAMANAN (captcha → vplink → key)
+═══════════════════════════════════════════════════════════════
+Alur untuk user (harus berurutan, tidak bisa dilompati):
+
+1. /getkey  → muncul soal captcha (matematika). Pilih jawaban yang benar.
+2. VPLINK   → tombol "Buka VPLink" (kalau admin sudah mengisi link-nya).
+              Selesaikan halamannya, tunggu jeda minimum, lalu tekan
+              "✅ Sudah selesai, lanjut".
+3. KEY      → tombol "🔑 Buka Halaman Getkey" → salin key di sana →
+              kembali ke bot → tempel key-nya (boleh /key KODE, atau kirim kodenya saja).
+              Akun langsung jadi Premium sesuai durasi yang diset admin.
+
+Perintah user:
+  /getkey            mulai alur (captcha → vplink → key)
+  /key KODE          aktivasi key langsung
+  <tempel kode>      bot mendeteksi sendiri format key
+  tombol Status key  lihat sisa masa aktif
+
+Perintah admin:
+  /setgetkey <url>   ganti halaman getkey (default https://aincradmod.com/getkey)
+  /setvplink <url>   isi link gerbang langkah 2 (/setvplink off untuk mematikan)
+  /gate on|off       aktif/nonaktifkan gerbang captcha+vplink
+  /setwait <detik>   jeda minimum setelah captcha (default 5)
+  /setkeydur <jam>   durasi premium per key (default 24 jam)
+  /keyapi <url>      opsional: verifikasi key ke situs, pakai {key}
+                     contoh: /keyapi https://aincradmod.com/api/verify?key={key}
+                     /keyapi off untuk mematikan
+  /keygen <jumlah>   buat stok key (format ECL-XXXX-XXXX-XXXX)
+  /keylist           lihat key terakhir
+  /keydel <key>      hapus key
+  Panel admin → "Kelola Key" untuk ringkasan
+
+Catatan:
+- Satu key hanya bisa dipakai satu akun.
+- Tanpa /keyapi: key berformat wajar diterima sekali (dicatat di database),
+  jadi key yang sama tidak bisa dipakai akun lain.
+- Nambah key saat masih aktif = masa aktif ditambah, bukan direset.
+- Captcha berlaku 15 menit, sesi setelah lolos gerbang berlaku 6 jam.
+- Untuk uji cepat: /gate off (alur langsung ke key, tanpa captcha/vplink).
