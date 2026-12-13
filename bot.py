@@ -96,7 +96,7 @@ TOKEN = load_token()
 API = "https://api.telegram.org/bot%s" % TOKEN
 
 session = requests.Session()
-session.headers.update({"User-Agent": "zaka-dl-bot/2.0"})
+session.headers.update({"User-Agent": "ECLIPSE-BOT/5.0"})
 
 # ------------------------------------------------------------- telegram -----
 
@@ -783,7 +783,7 @@ def upload(job, path, size, mode):
     tries = []
     if mode == "audio":
         tries.append(("sendAudio", "audio", mime,
-                      {"title": cap[:60], "performer": "Zaka DL"}))
+                      {"title": cap[:60], "performer": "ECLIPSE"}))
     else:
         tries.append(("sendVideo", "video", mime, None))
     tries.append(("sendDocument", "document", "application/octet-stream", None))
