@@ -427,7 +427,7 @@ def handle_command(uid, chat_id, mid, text):
             tg.say(chat_id, txt, kb=kb_rows(rows), reply_to=mid)
             return True
         # Menu V3 original: kirim video jika tersedia, tetap memakai keyboard/fitur V5.
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = os.path.dirname(os.path.abspath(__file__))
         video_path = os.path.join(base_dir, "menu_video.mp4")
         caption = (
             "🌘 <b>E C L I P S E — MULTI FUNCTION BOT</b>\n"
