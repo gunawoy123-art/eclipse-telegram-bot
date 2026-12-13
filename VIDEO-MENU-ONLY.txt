@@ -1,0 +1,14 @@
+ECLIPSE V5 — VIDEO MENU ONLY
+
+Perubahan:
+- /start, /menu, dan /help hanya mengirim menu video.
+- Menu teks lama/legacy tidak lagi dikirim sebagai fallback.
+- Jika video gagal dikirim atau menu_video.mp4 tidak ada, bot hanya mengirim notifikasi singkat.
+
+PENTING SAAT DEPLOY:
+1. Timpa seluruh file proyek lama dengan isi ZIP ini.
+2. Pastikan Railway hanya menjalankan SATU service/instance bot untuk token yang sama.
+3. Hentikan deployment/service lama yang masih menjalankan kode versi sebelumnya.
+4. Deploy ulang, lalu uji /start.
+
+Jika pesan menu lama tetap muncul setelah deploy ini, kemungkinan ada proses bot lama lain yang masih aktif atau webhook/worker lain memakai token yang sama.

@@ -885,19 +885,6 @@ def progress_loop():
 
 # ------------------------------------------------------------- handlers -----
 
-WELCOME = (
-    "👋 <b>Halo!</b> Kirim link video, aku ambil videonya.\n\n"
-    "<b>Bisa dari:</b> YouTube, TikTok, Instagram, Facebook, X/Twitter, "
-    "Threads, Reddit, Vimeo, Dailymotion, Twitch, SoundCloud, Telegram, "
-    "dan ratusan situs lain.\n"
-    "<b>Link file langsung</b> (.mp4/.mkv/.mp3 dari CDN/hosting) juga bisa — "
-    "termasuk yang diproteksi Referer.\n\n"
-    "<b>Perintah:</b>\n"
-    "/mp3 &lt;link&gt; — ambil audio MP3\n"
-    "/help — bantuan\n\n"
-    "Setelah link dikirim, kamu bisa pilih resolusi (144p–4K), MP3 192k, "
-    "subtitle, atau download playlist."
-)
 
 
 def handle_message(msg):
