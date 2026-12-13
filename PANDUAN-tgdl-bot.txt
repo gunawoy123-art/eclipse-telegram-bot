@@ -1,0 +1,542 @@
+══════════════════════════════════════════════════════════
+ PANDUAN LENGKAP — BOT TELEGRAM DOWNLOADER (tgdl-bot)
+ Dari nol sampai jalan 24 jam + cara pakai semua fitur
+══════════════════════════════════════════════════════════
+
+Isi paket:
+  bot.py                → kode bot (semua fitur ada di sini)
+  requirements.txt      → daftar dependensi Python
+  .env.example          → contoh isi token
+  cookies.txt.example   → contoh cookie (opsional)
+  PANDUAN-tgdl-bot.txt  → file ini
+
+Bot ini bisa:
+  • Unduh video dari ratusan situs (YouTube, TikTok, IG, FB, X, Threads,
+    Reddit, Vimeo, Twitch, SoundCloud, dll) lewat yt-dlp
+  • Unduh LINK FILE LANGSUNG (.mp4 .mkv .webm .mov .mp3 .m4a .wav)
+    termasuk link CDN yang diproteksi Referer / hotlink (yang bikin 403)
+  • Pilih resolusi 144p sampai 4K
+  • Ambil audio MP3 192 kbps
+  • Tempel subtitle ke video
+  • Unduh playlist (maks 10 video sekali kirim)
+  • Antrean + worker terbatas, aman di RAM kecil
+  • Kalau Telegram menolak video → otomatis dikirim sebagai dokumen
+  • Unduhan terputus → lanjut sendiri (resume) sampai 4x coba
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 1 — SIAPKAN DULU (wajib, 5 menit)
+══════════════════════════════════════════════════════════
+
+1.1  Ambil token bot dari @BotFather
+
+  1. Buka Telegram, cari @BotFather (yang ada centang biru)
+  2. Kirim /newbot
+  3. Kasih nama bot, contoh:  Downloader Saya
+  4. Kasih username, harus diakhiri "bot", contoh:  dl_saya_bot
+  5. BotFather kasih token seperti ini:
+
+        1234567890:AAH-xxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+     TOKEN INI RAHASIA. Jangan diposting di grup/channel.
+     Siapa pun yang punya token bisa mengendalikan bot kamu.
+
+1.2  Pilih mau dijalankan di mana
+
+  A. VPS / server Linux  → PALING DISARANKAN, bot hidup 24 jam
+                           tanpa HP nyala. (Bagian 2)
+  B. Termux di HP Android → gratis, tapi bot mati kalau HP mati /
+                           Termux ditutup. (Bagian 3)
+  C. Windows             → buat tes di komputer sendiri. (Bagian 4)
+
+  Kalau tidak punya server, aku juga bisa host-kan bot ini di sini
+  jalan 24 jam — tinggal kirim tokennya ke aku.
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 2 — PASANG DI VPS / SERVER LINUX  (rekomendasi)
+══════════════════════════════════════════════════════════
+
+Cocok untuk: Ubuntu 20.04 / 22.04 / 24.04, Debian 11 / 12.
+VPS paling murah (1 GB RAM, 1 core) sudah cukup.
+
+2.1  Masuk ke server
+
+  Dari Windows: pakai PuTTY atau "ssh" di PowerShell
+  Dari Mac/Linux: buka Terminal
+
+     ssh root@IP_SERVER_KAMU
+
+  Masukkan password VPS (kalau pakai SSH key, langsung masuk).
+
+2.2  Update sistem + pasang Python & ffmpeg
+
+     apt update && apt upgrade -y
+     apt install -y python3 python3-pip python3-venv ffmpeg unzip screen
+
+  ffmpeg WAJIB kalau kamu mau:
+    - gabung video+audio jadi satu file mp4
+    - convert ke MP3
+    - tempel subtitle
+  Tanpa ffmpeg bot tetap jalan, tapi cuma bisa ambil format yang
+  audio+video-nya sudah menyatu, dan MP3 tidak bisa.
+
+2.3  Upload paket bot ke server
+
+  Cara paling gampang (dari komputer kamu, buka terminal baru):
+
+     scp tgdl-bot.zip root@IP_SERVER_KAMU:/root/
+
+  Lalu di server:
+
+     cd /root
+     unzip tgdl-bot.zip
+     cd tgdl-bot
+
+  (Kalau tidak bisa scp, pakai FileZilla / WinSCP — upload ke /root.)
+
+2.4  Pasang dependensi Python
+
+     python3 -m venv venv
+     source venv/bin/activate
+     pip install -r requirements.txt
+
+  Tunggu sampai selesai. Isinya cuma 3 paket:
+  requests, yt-dlp, imageio-ffmpeg.
+
+2.5  Masukkan token
+
+  Pilih SALAH SATU cara:
+
+  Cara A — file .env (paling rapi, disarankan):
+
+     nano .env
+
+     isi satu baris:
+
+         BOT_TOKEN=1234567890:AAH-xxxxxxxxxxxxxxxx
+
+     Simpan: Ctrl+O → Enter → Ctrl+X
+
+  Cara B — file token.txt:
+
+     echo "1234567890:AAH-xxxxxxxxxxxxxxxx" > token.txt
+
+  Cara C — langsung di terminal (hilang kalau server restart):
+
+     export BOT_TOKEN=1234567890:AAH-xxxxxxxxxxxxxxxx
+
+2.6  Tes jalankan dulu (mode manual)
+
+     python3 bot.py
+
+  Kalau berhasil, layar akan menampilkan baris log dan bot langsung
+  online. Buka bot kamu di Telegram → /start → kirim satu link.
+
+  Tes cepat:
+    - kirim link YouTube pendek → harus muncul menu resolusi
+    - tekan "🎵 MP3 (192 kbps)" → harus dapat file .mp3
+    - kirim link file .mp4 langsung → harus muncul tombol Download
+
+  Kalau sudah jalan, hentikan dulu dengan Ctrl+C.
+  (Kita pasang supaya jalan sendiri 24 jam di langkah berikut.)
+
+2.7  Bikin jalan otomatis 24 jam (systemd)
+
+  Supaya bot hidup terus, auto-restart kalau crash, dan auto-nyala
+  kalau server reboot:
+
+     nano /etc/systemd/system/tgdl.service
+
+  Tempel isi ini (ganti path kalau folder kamu bukan /root/tgdl-bot):
+
+  ─────────────────────────────────────────────
+  [Unit]
+  Description=Telegram Downloader Bot
+  After=network-online.target
+  Wants=network-online.target
+
+  [Service]
+  Type=simple
+  WorkingDirectory=/root/tgdl-bot
+  ExecStart=/root/tgdl-bot/venv/bin/python /root/tgdl-bot/bot.py
+  Restart=always
+  RestartSec=5
+  Environment=PYTHONUNBUFFERED=1
+
+  [Install]
+  WantedBy=multi-user.target
+  ─────────────────────────────────────────────
+
+  Simpan (Ctrl+O → Enter → Ctrl+X), lalu:
+
+     systemctl daemon-reload
+     systemctl enable tgdl
+     systemctl start tgdl
+     systemctl status tgdl
+
+  Kalau statusnya "active (running)" → bot sudah online 24 jam. ✅
+
+  Lihat log / error kapan saja:
+
+     journalctl -u tgdl -f          (keluar: Ctrl+C)
+     journalctl -u tgdl -n 100      (100 baris terakhir)
+
+  Perintah lain:
+
+     systemctl restart tgdl         (restart bot)
+     systemctl stop tgdl            (matikan)
+     systemctl disable tgdl         (jangan nyala otomatis saat reboot)
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 3 — PASANG DI HP ANDROID (Termux)  (gratis)
+══════════════════════════════════════════════════════════
+
+Ingat: bot hanya hidup selama HP nyala DAN Termux tidak ditutup.
+Kalau HP mati / Termux di-swipe → bot mati. Cocok buat coba-coba.
+
+3.1  Pasang Termux
+  Ambil dari F-Droid (versi resmi): https://f-droid.org/packages/com.termux/
+  JANGAN pakai Termux dari Play Store (versinya lama, banyak error).
+
+3.2  Pasang paket
+
+     pkg update && pkg upgrade -y
+     pkg install -y python ffmpeg unzip
+     termux-setup-storage        (izinkan akses penyimpanan)
+
+3.3  Taruh file bot
+
+  Kalau paket zip-nya kamu download lewat browser HP, biasanya ada di
+  folder Download:
+
+     cd ~
+     cp /sdcard/Download/tgdl-bot.zip .
+     unzip tgdl-bot.zip
+     cd tgdl-bot
+
+3.4  Pasang dependensi
+
+     pip install -r requirements.txt
+
+3.5  Masukkan token
+
+     echo "BOT_TOKEN=1234567890:AAH-xxxxxxxxxxxxxxxx" > .env
+
+3.6  Jalankan
+
+     python bot.py
+
+3.7  Biar tetap hidup walau layar mati
+
+     pkg install -y termux-api
+     termux-wake-lock
+
+  Lalu jalankan bot dengan screen:
+
+     pkg install -y screen
+     screen -S bot
+     python bot.py
+     (tekan Ctrl+A lalu D untuk keluar dari screen, bot tetap jalan)
+
+  Balik ke bot:  screen -r bot
+
+  Kalau bot mati padahal Termux masih terbuka, biasanya Android
+  mematikan prosesnya — matikan optimasi baterai untuk Termux di
+  Setelan → Aplikasi → Termux → Baterai → Tanpa batas.
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 4 — PASANG DI WINDOWS  (buat tes)
+══════════════════════════════════════════════════════════
+
+4.1  Pasang Python
+  https://www.python.org/downloads/ → pilih versi 3.10+
+  PENTING: saat instal, centang "Add Python to PATH".
+
+4.2  Pasang ffmpeg
+  Paling gampang pakai winget (buka PowerShell):
+
+     winget install ffmpeg
+
+  Atau download dari https://www.gyan.dev/ffmpeg/builds/ lalu tambahkan
+  folder bin-nya ke PATH.
+
+4.3  Ekstrak tgdl-bot.zip → buka CMD di folder itu
+
+     cd C:\Users\NamaKamu\Downloads\tgdl-bot
+
+4.4  Pasang dependensi
+
+     python -m pip install -r requirements.txt
+
+4.5  Buat file .env
+  Buka Notepad → tulis:
+
+     BOT_TOKEN=1234567890:AAH-xxxxxxxxxxxxxxxx
+
+  Simpan dengan nama  .env  (pakai "Save as → All files" biar tidak
+  jadi .env.txt) di folder yang sama dengan bot.py.
+
+4.6  Jalankan
+
+     python bot.py
+
+4.7  Supaya tidak mati saat CMD ditutup
+  Buka Task Scheduler → Create Task → centang "Run whether user is
+  logged on or not" → Action: Start a program →
+  Program: C:\...\python.exe
+  Arguments: bot.py
+  Start in: C:\...\tgdl-bot
+
+  (Windows harus nyala terus. Buat 24 jam beneran, pakai VPS.)
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 5 — CARA PAKAI LENGKAP (semua fitur)
+══════════════════════════════════════════════════════════
+
+5.1  Mulai
+  Buka bot kamu di Telegram → tekan START (/start).
+
+  Bot balas:
+
+     👋 Kirim link video / audio, atau link file langsung.
+     Tempel link YouTube, TikTok, Instagram, Facebook, X, dan
+     ratusan situs lain. Aku kasih pilihan resolusi 144p–4K,
+     MP3 192k, subtitle, dan playlist.
+
+5.2  Alur dasar (paling sering dipakai)
+
+  Kirim link  →  bot tampilkan judul + tombol pilihan  →  tekan tombol
+  →  bot unduh  →  progres muncul  →  file dikirim.
+
+  Contoh:
+
+     kamu:   https://youtu.be/xxxxxxx
+     bot:    🎬 Judul Video
+             👤 Nama Channel  ⏱ 3:20  👀 1.234.567
+             📦 maks ± 24 MB
+             Pilih format di bawah 👇
+
+             [1080p] [720p] [480p] [360p]
+             [🎬 Kualitas terbaik (otomatis)]
+             [🎵 MP3 (192 kbps)]  [💬 Video + Subtitle]
+
+5.3  Arti setiap tombol
+
+  [1080p] [720p] [480p] ...   → unduh video resolusi itu (yang muncul
+                                hanya resolusi yang memang tersedia)
+  [🎬 Kualitas terbaik]       → ambil otomatis paling bagus
+                                (video+audio digabung ffmpeg)
+  [🎵 MP3 (192 kbps)]         → ambil audio saja jadi .mp3, 192 kbps
+  [💬 Video + Subtitle]       → unduh video + tempel subtitle Indonesia/
+                                Inggris (kalau video punya subtitle)
+  [📃 Semua (N)]              → playlist: unduh maksimal 10 video
+  [☝️ Video pertama]          → playlist: hanya video pertama
+
+5.4  Link file langsung (CDN / hosting)
+
+  Kirim link yang ujungnya nama file, contoh:
+
+     https://contoh.com/video/namafile.mp4
+     https://contoh.com/audio/lagu.mp3
+
+  Bot langsung mengenali sebagai "link file langsung" dan kasih:
+
+     [⬇️ Download video]   [🎵 MP3 (192 kbps)]
+
+  Kelebihan jalur ini: bot mengirim header Referer yang benar, jadi
+  link yang biasanya 403 (hotlink protection) tetap bisa diunduh.
+  Kalau unduhan putus, bot lanjut sendiri (resume) sampai 4x.
+
+  Format yang dikenali sebagai file langsung:
+     .mp4 .mkv .webm .mov .avi .flv .ts
+     .mp3 .m4a .aac .wav .ogg .opus .flac
+
+5.5  Perintah (command)
+
+  /start  atau  /help    → tampilkan bantuan
+  /mp3 <link>            → langsung ambil MP3 tanpa tekan tombol
+                           contoh:  /mp3 https://youtu.be/xxxx
+  /audio <link>          → sama dengan /mp3
+  /id                    → lihat chat_id kamu (perlu buat set
+                           channel/grup atau debug)
+
+5.6  Playlist
+
+  Kirim link playlist YouTube / album / channel video. Bot akan
+  menampilkan "📃 Playlist — N video" dengan dua tombol:
+
+     [📃 Semua (N)]        → unduh sampai 10 video, dikirim satu-satu
+     [☝️ Video pertama]    → cuma yang pertama
+
+  Kenapa dibatasi 10? Supaya tidak kena flood limit Telegram dan
+  tidak menghabiskan disk server.
+
+5.7  Progres unduhan
+
+  Setelah tekan tombol, pesan berubah jadi progress bar:
+
+     ⏳ Sedang mengunduh...
+     ███████░░░░░ 62%
+     Kecepatan: 3.2 MB/s · Sisa: 00:08 · 14.6 MB / 24.1 MB
+
+  Bar diperbarui tiap ±9 detik (biar tidak kena rate limit Telegram).
+
+5.8  Batas ukuran file
+
+  Bot API resmi Telegram membatasi kirim file ±50 MB.
+  Bot ini pakai batas aman 49 MB.
+
+  Kalau video lebih besar:
+    1. Pilih resolusi lebih kecil (480p / 360p), ATAU
+    2. Pilih 🎵 MP3, ATAU
+    3. Bot tetap coba kirim sebagai dokumen (kalau server mengizinkan)
+
+  Mau kirim video 2 GB? Itu butuh Bot API Server lokal — setup
+  terpisah, bisa aku bantu kalau perlu.
+
+5.9  Antrean (biar tidak crash)
+
+  • Maksimal 2 unduhan jalan bersamaan (WORKERS = 2)
+  • Maksimal 3 link menunggu per orang
+  • Maksimal 2 unduhan aktif per orang
+
+  Kalau muncul "Masih ada unduhan jalan. Tunggu sebentar ya." →
+  tunggu unduhan sebelumnya selesai dulu.
+
+5.10  Situs yang butuh login (opsional)
+
+  Sebagian situs (misal konten private / umur terbatas) perlu cookie.
+
+  1. Di browser komputer, pasang ekstensi "Get cookies.txt LOCALLY"
+  2. Login ke situs itu
+  3. Ekspor cookies → simpan sebagai  cookies.txt
+  4. Taruh cookies.txt di folder yang sama dengan bot.py
+  5. Restart bot:  systemctl restart tgdl
+
+  Bot otomatis memakai cookie yang cocok dengan domain link.
+  Contoh format ada di cookies.txt.example.
+  Cookie = akses akun kamu, jangan dibagikan ke orang lain.
+
+5.11  Folder kerja bot
+
+     downloads/     → file sementara, otomatis dihapus setelah ±1 jam
+     offset.txt     → posisi pesan terakhir (biar tidak dobel proses)
+     .env           → token kamu
+
+  File yang kamu terima di Telegram tetap ada di chat kamu; yang
+  dihapus di server cuma salinan sementaranya.
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 6 — PERAWATAN
+══════════════════════════════════════════════════════════
+
+6.1  Update yt-dlp (PENTING, lakukan rutin)
+
+  Situs video sering mengubah sistemnya. Kalau suatu hari link
+  YouTube/TikTok tiba-tiba error padahal sebelumnya normal,
+  90% penyebabnya yt-dlp ketinggalan versi.
+
+     systemctl stop tgdl
+     cd /root/tgdl-bot
+     source venv/bin/activate
+     pip install -U yt-dlp
+     systemctl start tgdl
+
+  Biasanya cukup 1x seminggu, atau saat ada situs yang error.
+
+6.2  Cek bot masih hidup
+
+     systemctl status tgdl
+     journalctl -u tgdl -n 50
+
+6.3  Ganti token
+
+     nano /root/tgdl-bot/.env      (ganti tokennya)
+     systemctl restart tgdl
+
+
+══════════════════════════════════════════════════════════
+ BAGIAN 7 — MASALAH & SOLUSI (troubleshooting)
+══════════════════════════════════════════════════════════
+
+▸ Bot tidak membalas sama sekali
+   → Cek bot jalan:  systemctl status tgdl
+   → Cek token benar (ada titik dua ":" di tengahnya)
+   → Kalau log bilang "Unauthorized" / 401 → token salah atau sudah
+     di-revoke. Ambil token baru dari @BotFather (/mybots → API Token)
+   → Kalau log bilang "409 Conflict" → bot dijalankan 2 tempat
+     sekaligus. Matikan salah satu (python3 bot.py manual + systemd).
+
+▸ Bot jawab "Itu bukan link ya"
+   → Link harus diawali http:// atau https://
+   → Jangan kirim link yang dipotong / ada spasinya
+
+▸ Tombol dikirim ulang: "Sesi ini sudah kedaluwarsa"
+   → Menu disimpan 30 menit. Kirim ulang link-nya, lalu pilih lagi.
+
+▸ "Masih ada unduhan jalan"
+   → Tunggu unduhan sebelumnya selesai (maks 2 per orang)
+
+▸ "Antrean server penuh"
+   → Terlalu banyak pengguna sekaligus. Coba lagi sebentar.
+
+▸ Error "Requested format is not available"
+   → Resolusi yang dipilih tidak ada di video itu. Pilih
+     "🎬 Kualitas terbaik (otomatis)".
+
+▸ Error 403 / "Forbidden" di link CDN
+   → Bot sudah coba 3 variasi Referer. Kalau tetap gagal, link-nya
+     kemungkinan butuh cookie atau sudah kedaluwarsa (token di URL
+     punya masa berlaku). Ambil link baru dari situsnya.
+
+▸ Gagal gabung video+audio / MP3 error
+   → ffmpeg belum terpasang. Cek:  ffmpeg -version
+   → Pasang:  apt install -y ffmpeg   lalu restart bot
+
+▸ Video terkirim sebagai file/dokumen, bukan playable
+   → Telegram menolak format/kodek video itu. File tetap utuh,
+     bisa diputar di HP pakai VLC / MX Player.
+
+▸ "File terlalu besar" / tidak terkirim
+   → Di atas 49 MB. Pilih resolusi lebih kecil atau MP3.
+
+▸ Bot tiba-tiba mati beberapa jam kemudian
+   → Kalau di Termux: HP mematikan prosesnya (lihat 3.7)
+   → Kalau di VPS: cek RAM  free -m , atau log  journalctl -u tgdl -n 100
+   → systemd sudah otomatis restart; kalau berulang, cek log-nya.
+
+▸ Situs tertentu selalu gagal, situs lain normal
+   → Update yt-dlp (6.1). Kalau masih gagal, berarti situs itu belum
+     didukung — kabari aku, bisa aku tambahkan modul khusus.
+
+
+══════════════════════════════════════════════════════════
+ RINGKASAN CEPAT (simpan ini)
+══════════════════════════════════════════════════════════
+
+  PASANG DI VPS:
+    apt update && apt install -y python3 python3-venv ffmpeg unzip
+    unzip tgdl-bot.zip && cd tgdl-bot
+    python3 -m venv venv && source venv/bin/activate
+    pip install -r requirements.txt
+    echo "BOT_TOKEN=TOKEN_KAMU" > .env
+    python3 bot.py                 ← tes dulu
+
+  JALAN 24 JAM:
+    bikin /etc/systemd/system/tgdl.service (isi di Bagian 2.7)
+    systemctl daemon-reload && systemctl enable --now tgdl
+
+  PAKAI:
+    /start → kirim link → pilih resolusi / MP3 / subtitle
+    /mp3 <link>  → audio langsung
+    /id          → lihat chat_id
+
+  KALAU ADA SITUS ERROR:
+    pip install -U yt-dlp  →  restart bot
+
+══════════════════════════════════════════════════════════
