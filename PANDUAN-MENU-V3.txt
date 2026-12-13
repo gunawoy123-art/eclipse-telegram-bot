@@ -1,0 +1,23 @@
+ECLIPSE V5 — MENU V3 + FITUR V5
+
+Isi paket:
+- Tampilan utama dan susunan tombol kategori mengikuti gaya menu V3.
+- Video menu V3 dikirim saat /start dan /menu, dengan menu teks sebagai fallback jika pengiriman video gagal.
+- Tombol kategori dipetakan ke modul/aksi V5 yang tersedia agar fitur V5 tetap digunakan.
+- /help menampilkan panduan perintah lebih lengkap.
+
+PENTING SAAT UPLOAD KE GITHUB:
+1. Ekstrak ZIP ini.
+2. Upload ISI folder eclipse-v5 ke root repository, bukan ZIP-nya.
+3. Pastikan bot.py, menu_video.mp4, requirements.txt, dan folder features berada di root repository.
+4. Jangan menghapus file database/config milik deployment yang memang masih diperlukan.
+5. Redeploy Railway setelah commit selesai.
+6. Uji /start, setiap kategori, tombol kembali, /help, serta tombol submenu.
+
+Konfigurasi opsional:
+- OWNER_USERNAME (default Silence_mex)
+- OWNER_URL (default https://t.me/Silence_mex)
+- JOIN_URL (default https://t.me/; ganti dengan tautan grup resmi)
+- BOT_TOKEN tetap disimpan sebagai Railway Variable, jangan masukkan ke repository.
+
+Catatan: kategori V3 dipetakan ke fitur V5 yang memang tersedia. Kategori yang berbagi fungsi diarahkan ke submenu V5 yang relevan; tidak dibuat seolah-olah ada fitur V3 tambahan yang tidak ada pada source V5.

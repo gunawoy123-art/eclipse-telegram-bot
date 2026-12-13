@@ -96,7 +96,7 @@ TOKEN = load_token()
 API = "https://api.telegram.org/bot%s" % TOKEN
 
 session = requests.Session()
-session.headers.update({"User-Agent": "ECLIPSE-BOT/5.0"})
+session.headers.update({"User-Agent": "zaka-dl-bot/2.0"})
 
 # ------------------------------------------------------------- telegram -----
 
@@ -783,7 +783,7 @@ def upload(job, path, size, mode):
     tries = []
     if mode == "audio":
         tries.append(("sendAudio", "audio", mime,
-                      {"title": cap[:60], "performer": "ECLIPSE"}))
+                      {"title": cap[:60], "performer": "Zaka DL"}))
     else:
         tries.append(("sendVideo", "video", mime, None))
     tries.append(("sendDocument", "document", "application/octet-stream", None))
@@ -872,143 +872,6 @@ WELCOME = (
 )
 
 
-
-# ----------------------- safe static file analysis -----------------------
-ANALYSIS_MAX_BYTES = 15 * 1024 * 1024
-ANALYSIS_EXTS = {".apk", ".apks", ".xapk", ".zip", ".jar", ".dex", ".so",
-                 ".py", ".js", ".json", ".txt", ".xml", ".html", ".pdf",
-                 ".docx", ".class", ".bin"}
-
-
-def _tg_download_file(file_id, destination):
-    """Download user-supplied Telegram file with a strict size cap; never execute it."""
-    meta = api("getFile", file_id=file_id)
-    if not meta:
-        raise RuntimeError("Telegram tidak dapat memberikan metadata file.")
-    size = int(meta.get("file_size") or 0)
-    if size <= 0 or size > ANALYSIS_MAX_BYTES:
-        raise RuntimeError("Ukuran file harus 1 byte–15 MB untuk pemeriksaan aman.")
-    rel = meta.get("file_path") or ""
-    if not rel or ".." in rel.split("/"):
-        raise RuntimeError("Path file Telegram tidak valid.")
-    url = "https://api.telegram.org/file/bot%s/%s" % (TOKEN, rel)
-    total = 0
-    with session.get(url, stream=True, timeout=45) as response:
-        response.raise_for_status()
-        with open(destination, "wb") as f:
-            for chunk in response.iter_content(64 * 1024):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > ANALYSIS_MAX_BYTES:
-                    raise RuntimeError("File melewati batas 15 MB.")
-                f.write(chunk)
-    if total != size:
-        raise RuntimeError("Unduhan file tidak lengkap.")
-    return total
-
-
-def run_safe_file_analysis(path, original_name, size):
-    """Metadata + hash + bounded archive listing + simple string indicators only."""
-    ext = os.path.splitext(original_name.lower())[1]
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        head = f.read(16)
-        f.seek(0)
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            digest.update(chunk)
-        f.seek(0)
-        sample = f.read(min(size, 2 * 1024 * 1024))
-    kind = "Tidak dikenali"
-    if head.startswith(b"PK\x03\x04"): kind = "ZIP/APK/JAR (arsip)"
-    elif head.startswith(b"%PDF"): kind = "PDF"
-    elif head.startswith(b"\x7fELF"): kind = "ELF binary"
-    elif head[:4] in (b"dex\n",): kind = "Dalvik DEX"
-    elif head.startswith(b"MZ"): kind = "Windows PE/DOS executable"
-    elif head.startswith(b"\x89PNG"): kind = "PNG image"
-    elif head.startswith(b"\xff\xd8\xff"): kind = "JPEG image"
-    elif b"<manifest" in sample[:4096]: kind = "XML (kemungkinan manifest)"
-    elif ext in {".py", ".js", ".json", ".txt", ".xml", ".html"}: kind = "Teks/kode"
-
-    findings = []
-    lower = sample.lower()
-    checks = [
-        (b"android.permission.request_install_packages", "string izin pemasangan paket Android"),
-        (b"android.permission.read_sms", "string izin membaca SMS"),
-        (b"android.permission.send_sms", "string izin mengirim SMS"),
-        (b"android.permission.accessibility_service", "string layanan aksesibilitas"),
-        (b"android.permission.system_alert_window", "string izin tampil di atas aplikasi lain"),
-        (b"getruntime().exec", "pemanggilan proses sistem pada sampel teks"),
-        (b"subprocess.popen", "pemanggilan subprocess pada sampel teks"),
-        (b"eval(", "pemanggilan eval pada sampel teks"),
-        (b"exec(", "pemanggilan exec pada sampel teks"),
-        (b"http://", "URL HTTP tanpa enkripsi pada sampel"),
-    ]
-    for needle, label in checks:
-        if needle in lower:
-            findings.append(label)
-
-    entries = []
-    if kind == "ZIP/APK/JAR (arsip)":
-        try:
-            import zipfile
-            with zipfile.ZipFile(path) as zf:
-                infos = zf.infolist()
-                if len(infos) > 5000:
-                    findings.append("arsip memiliki lebih dari 5.000 entri; daftar dibatasi")
-                for info in infos[:40]:
-                    name = info.filename[:120]
-                    entries.append("%s (%s)" % (name, human(info.file_size)))
-                    if name.lower().endswith((".dex", ".so", ".exe", ".bat", ".sh")):
-                        findings.append("arsip berisi komponen executable: " + name[:90])
-                if any(i.filename == "AndroidManifest.xml" for i in infos):
-                    findings.append("arsip memuat AndroidManifest.xml (kemungkinan APK)")
-        except Exception:
-            findings.append("arsip tidak dapat dibaca sebagai ZIP standar")
-
-    lines = ["🔎 <b>Laporan Analisis File Aman</b>",
-             "<b>Nama:</b> %s" % esc(original_name[:120]),
-             "<b>Jenis terdeteksi:</b> %s" % esc(kind),
-             "<b>Ukuran:</b> %s" % human(size),
-             "<b>SHA-256:</b> <code>%s</code>" % digest.hexdigest(),
-             "", "<b>Indikator yang ditemukan:</b>"]
-    if findings:
-        lines.extend("• " + esc(x) for x in findings[:12])
-    else:
-        lines.append("• Tidak ada indikator sederhana yang cocok pada sampel yang diperiksa.")
-    if entries:
-        lines.extend(["", "<b>Isi arsip (maks. 40 entri):</b>"])
-        lines.extend("• <code>%s</code>" % esc(x) for x in entries[:40])
-    lines.extend(["", "⚠️ Ini pemeriksaan statis terbatas, bukan vonis aman/berbahaya. File tidak dijalankan, tidak diubah, dan proteksi/lisensi tidak dibypass."])
-    return "\n".join(lines)
-
-
-def handle_crack_request(msg, chat_id, uid, mid):
-    """Run when user replies 'crack' to a document: safe static inspection only."""
-    reply = msg.get("reply_to_message") or {}
-    doc = reply.get("document")
-    if not doc:
-        send(chat_id, "Balas file yang kamu kirim dengan teks <code>crack</code>. Bot hanya melakukan analisis statis aman.", reply_to=mid)
-        return True
-    name = str(doc.get("file_name") or "uploaded_file")
-    ext = os.path.splitext(name.lower())[1]
-    if ext not in ANALYSIS_EXTS:
-        send(chat_id, "Jenis file belum didukung untuk pemeriksaan aman: <code>%s</code>" % esc(ext or "tanpa ekstensi"), reply_to=mid)
-        return True
-    note = send(chat_id, "🔎 File diterima. Menjalankan pemeriksaan statis aman…", reply_to=mid)
-    path = os.path.join(DL_DIR, "analysis_%s_%s" % (uid, uuid.uuid4().hex[:8]))
-    try:
-        size = _tg_download_file(doc.get("file_id"), path)
-        report = run_safe_file_analysis(path, name, size)
-        send(chat_id, report, reply_to=mid)
-    except Exception as e:
-        send(chat_id, "❌ Analisis gagal: %s" % esc(str(e)[:180]), reply_to=mid)
-    finally:
-        try:
-            if os.path.exists(path): os.remove(path)
-        except Exception: pass
-    return True
-
 def handle_message(msg):
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
@@ -1040,11 +903,6 @@ def handle_message(msg):
         send(chat_id, "🔐 <b>Verifikasi dulu ya</b>\n\nTekan tombol di bawah untuk mulai.",
              kb={"inline_keyboard": [[{"text": "✅ Saya bukan robot", "callback_data": "ver|ok"}]]},
              reply_to=mid)
-        return
-
-    # Reply to an uploaded file with the exact word "crack" to request safe analysis.
-    if text.lower() == "crack":
-        handle_crack_request(msg, chat_id, uid, mid)
         return
 
     if msg.get("document"):
