@@ -34,7 +34,7 @@ for _p in (BASE, os.path.join(BASE, "features")):
 
 import store  # noqa: E402
 import security  # noqa: E402
-import menu  # noqa: E402
+from features import menu  # noqa: E402  # pastikan memakai menu V5, bukan menu.py lama di root
 import tools as ftools  # noqa: E402
 from features.tgapi import tg  # noqa: E402
 
@@ -1078,6 +1078,7 @@ def main():
     tg.esc = esc
     tg.session = session
     tg.set_base(API)
+    log("menu aktif: %s | video: %s | ada=%s" % (getattr(menu, "__file__", "?"), menu.MENU_VIDEO, os.path.isfile(menu.MENU_VIDEO)))
     ftools.cleanup()
     log("fitur aktif | admin=%s | ai=%s" % (
         ",".join(str(x) for x in sorted(security.ADMINS)) or "-",
