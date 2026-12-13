@@ -183,8 +183,14 @@ def kb_dl():
 
 # ---------------------------------------------------------------- teks -----
 HOME = (
-    "💎 <b>ECLIPSE BOT — Menu Utama</b>\n\n"
-    "Pilih kategori di bawah, atau langsung kirim link video untuk diunduh.\n\n"
+    "🌘 <b>E C L I P S E — MULTI FUNCTION BOT</b>\n"
+    "Lebih dari sekadar bot, Eclipse hadir untukmu!\n\n"
+    "👑 Owner: <a href=\"https://t.me/Silence_mex\">@Silence_mex</a>\n"
+    "⚙️ Version: <b>V5.0</b>\n"
+    "🟢 Status: <b>Online</b>\n"
+    "🧩 Mode: <b>Multi-function</b>\n\n"
+    "Pilih kategori fitur melalui tombol di bawah.\n"
+    "📥 Downloader • 🧠 AI • 🛠️ Tools • 🎨 Kreatif\n\n"
     "<b>Perintah cepat:</b>\n"
     "/menu — menu ini\n"
     "/imagine &lt;prompt&gt; — buat gambar\n"
@@ -420,7 +426,24 @@ def handle_command(uid, chat_id, mid, text):
             kind, txt, rows = getkey.screen(uid)
             tg.say(chat_id, txt, kb=kb_rows(rows), reply_to=mid)
             return True
-        tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
+        # Menu V3 original: kirim video jika tersedia, tetap memakai keyboard/fitur V5.
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        video_path = os.path.join(base_dir, "menu_video.mp4")
+        caption = (
+            "🌘 <b>E C L I P S E — MULTI FUNCTION BOT</b>\n"
+            "Lebih dari sekadar bot, Eclipse hadir untukmu!\n\n"
+            "👑 Owner: <a href=\"https://t.me/Silence_mex\">@Silence_mex</a>\n"
+            "⚙️ Version: <b>V5.0</b>  |  🟢 Status: <b>Online</b>\n"
+            "🧩 Mode: <b>Multi-function</b>\n\n"
+            "Pilih kategori fitur melalui tombol di bawah.\n"
+            "📥 Downloader • 🧠 AI Tools • 🛠️ Tools • 🎨 Kreatif"
+        )
+        sent = False
+        if cmd in ("/start", "/menu") and os.path.isfile(video_path):
+            sent = tg.video(chat_id, video_path, caption=caption,
+                            kb=kb_home(uid), reply_to=mid)
+        if not sent:
+            tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
         return True
     if cmd in ("/getkey", "/ambilkey", "/key"):
         if cmd == "/key" and rest_orig:
