@@ -43,8 +43,7 @@ class TG:
             return False
 
     def video(self, chat_id, path, caption="", kb=None, reply_to=None):
-        """Kirim video menu beserta caption dan inline keyboard."""
-        import json
+        """Kirim video menu dengan caption dan inline keyboard."""
         p = {"chat_id": chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
         if kb:
             p["reply_markup"] = json.dumps(kb, ensure_ascii=False)
@@ -54,12 +53,18 @@ class TG:
         try:
             with open(path, "rb") as f:
                 r = self.session.post("%s/sendVideo" % self.base(), data=p,
-                                      files={"video": f}, timeout=240)
+                                      files={"video": f}, timeout=300)
             try:
-                return bool(r.json().get("ok", False))
+                result = r.json()
             except Exception:
-                return False
-        except Exception:
+                result = {"ok": False, "description": "HTTP %s: %s" % (r.status_code, r.text[:300])}
+            if not result.get("ok"):
+                print("[menu-video] Telegram API HTTP %s: %s" % (r.status_code, result.get("description", "unknown error")))
+            else:
+                print("[menu-video] berhasil dikirim; message_id=%s" % ((result.get("result") or {}).get("message_id", "?")))
+            return bool(result.get("ok"))
+        except Exception as ex:
+            print("[menu-video] gagal mengirim video: %s" % str(ex)[:300])
             return False
 
     def document(self, chat_id, path, caption="", reply_to=None):

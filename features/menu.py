@@ -59,15 +59,18 @@ def _ai_limits(uid):
 
 # ------------------------------------------------------------- keyboards ----
 def kb_home(uid):
+    # Tata letak kategori V3, callback diarahkan ke fitur V5 yang sudah ada.
     rows = [
-        [_btn("🛠️ Tools", "m|tools"), _btn("🖼️ Kreatif", "m|creative")],
-        [_btn("🧠 AI Tools", "m|ai"), _btn("👑 Premium", "m|prem")],
-        [_btn("📥 Downloader", "m|dl"), _btn("🔐 Keamanan", "m|sec")],
-        [_btn("👤 Profil", "a|profile"), _btn("🏆 Leaderboard", "a|board")],
-        [_btn("🔑 Ambil Key", "a|getkey")],
+        [_btn("🤖 AI", "m|ai"), _btn("📥 Downloader", "m|dl")],
+        [_btn("😁 Fun", "m|creative"), _btn("🎮 Game", "m|tools")],
+        [_btn("💬 Groups", "m|sec"), _btn("🌐 Internet", "m|tools")],
+        [_btn("⚡ Main", "m|homeinfo"), _btn("🖊️ Maker", "m|creative")],
+        [_btn("👑 Owner", "m|owner"), _btn("🖼️ Sticker", "m|creative")],
+        [_btn("🛠️ Tools", "m|tools"), _btn("👤 User", "m|user")],
+        [{"text": "🌍 Join Group", "url": os.getenv("JOIN_URL", "https://t.me/")},
+         {"text": "💌 Owner", "url": os.getenv("OWNER_URL", "https://t.me/Silence_mex")}],
+        [_btn("☕ Donate", "m|donate")],
     ]
-    if security.is_admin(uid):
-        rows.append([_btn("🛡️ Panel Admin", "m|adm")])
     return _kb(rows)
 
 
@@ -182,28 +185,38 @@ def kb_dl():
 
 
 # ---------------------------------------------------------------- teks -----
+OWNER_USERNAME = os.getenv("OWNER_USERNAME", "Silence_mex").lstrip("@")
+MENU_VIDEO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "menu_video.mp4")
+
 HOME = (
     "🌘 <b>E C L I P S E — MULTI FUNCTION BOT</b>\n"
-    "Lebih dari sekadar bot, Eclipse hadir untukmu!\n\n"
-    "👑 Owner: <a href=\"https://t.me/Silence_mex\">@Silence_mex</a>\n"
-    "⚙️ Version: <b>V5.0</b>\n"
-    "🟢 Status: <b>Online</b>\n"
-    "🧩 Mode: <b>Multi-function</b>\n\n"
-    "Pilih kategori fitur melalui tombol di bawah.\n"
-    "📥 Downloader • 🧠 AI • 🛠️ Tools • 🎨 Kreatif\n\n"
-    "<b>Perintah cepat:</b>\n"
-    "/menu — menu ini\n"
-    "/imagine &lt;prompt&gt; — buat gambar\n"
-    "/code &lt;permintaan&gt; — bantu coding\n"
-    "/translate &lt;teks&gt; — terjemah\n"
-    "/summarize &lt;teks&gt; — ringkas\n"
-    "/analyze — analisis file (kirim file)\n"
-    "/search &lt;kata&gt; — cari info\n"
-    "/getkey — ambil key premium\n"
-    "/profile — profilmu\n"
-    "/leaderboard — peringkat\n"
-    "/help — bantuan downloader"
+    "<i>Lebih dari sekadar bot, Eclipse hadir untukmu!</i>\n\n"
+    "👑 <b>Owner:</b> @%s\n"
+    "⚙️ <b>Version:</b> V5 (V3 Menu)\n"
+    "🟢 <b>Status:</b> Online\n\n"
+    "🛠️ <b>Mode:</b> Multi-function\n\n"
+    "<b>✨ Pilih kategori menu di bawah:</b>"
+) % OWNER_USERNAME
+
+HELP_TEXT = (
+    "<b>📚 ECLIPSE — PUSAT BANTUAN</b>\n\n"
+    "<b>Menu & akun</b>\n"
+    "/start atau /menu — tampilkan menu utama\n"
+    "/profile — profil dan statistik akun\n"
+    "/leaderboard — papan peringkat\n"
+    "/getkey — halaman pengambilan key premium\n\n"
+    "<b>AI & kreatif</b>\n"
+    "/imagine &lt;prompt&gt; — buat gambar AI\n"
+    "/code &lt;teks&gt; — bantuan coding\n"
+    "/translate &lt;teks&gt; — terjemahkan teks\n"
+    "/summarize &lt;teks&gt; — ringkas teks\n"
+    "/analyze — analisis file yang dikirim\n"
+    "/search &lt;kata&gt; — cari informasi\n\n"
+    "<b>Downloader</b>\n"
+    "Kirim tautan media yang didukung, lalu pilih format pada tombol yang muncul.\n\n"
+    "Gunakan tombol kategori untuk melihat fitur lain. Fitur AI memerlukan konfigurasi API key oleh pemilik bot."
 )
+
 
 
 def _ai_off_text():
@@ -421,29 +434,19 @@ def handle_command(uid, chat_id, mid, text):
     cmd, _, rest = low.partition(" ")
     rest_orig = text[len(cmd):].strip()
 
-    if cmd in ("/menu", "/start", "/help"):
+    if cmd in ("/menu", "/start"):
         if rest_orig.strip().lower() in ("getkey", "key"):
             kind, txt, rows = getkey.screen(uid)
             tg.say(chat_id, txt, kb=kb_rows(rows), reply_to=mid)
             return True
-        # Menu V3 original: kirim video jika tersedia, tetap memakai keyboard/fitur V5.
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        video_path = os.path.join(base_dir, "menu_video.mp4")
-        caption = (
-            "🌘 <b>E C L I P S E — MULTI FUNCTION BOT</b>\n"
-            "Lebih dari sekadar bot, Eclipse hadir untukmu!\n\n"
-            "👑 Owner: <a href=\"https://t.me/Silence_mex\">@Silence_mex</a>\n"
-            "⚙️ Version: <b>V5.0</b>  |  🟢 Status: <b>Online</b>\n"
-            "🧩 Mode: <b>Multi-function</b>\n\n"
-            "Pilih kategori fitur melalui tombol di bawah.\n"
-            "📥 Downloader • 🧠 AI Tools • 🛠️ Tools • 🎨 Kreatif"
-        )
-        sent = False
-        if cmd in ("/start", "/menu") and os.path.isfile(video_path):
-            sent = tg.video(chat_id, video_path, caption=caption,
-                            kb=kb_home(uid), reply_to=mid)
-        if not sent:
+        if os.path.isfile(MENU_VIDEO):
+            if not tg.video(chat_id, MENU_VIDEO, caption=HOME, kb=kb_home(uid), reply_to=mid):
+                tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
+        else:
             tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
+        return True
+    if cmd == "/help":
+        tg.say(chat_id, HELP_TEXT, kb=kb_home(uid), reply_to=mid)
         return True
     if cmd in ("/getkey", "/ambilkey", "/key"):
         if cmd == "/key" and rest_orig:
@@ -872,6 +875,17 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         sub = parts[2] if len(parts) > 2 else ""
         if sec == "home":
             tg.edit(chat_id, mid, HOME, kb=kb_home(uid))
+        elif sec == "homeinfo":
+            tg.edit(chat_id, mid, HOME, kb=kb_home(uid))
+        elif sec == "user":
+            run_action(uid, chat_id, "profile", None, mid=mid)
+        elif sec == "owner":
+            if security.is_admin(uid):
+                tg.edit(chat_id, mid, "👑 <b>Owner Panel</b>", kb=kb_adm())
+            else:
+                tg.edit(chat_id, mid, "👑 <b>Informasi Owner</b>\nHubungi @%s untuk bantuan." % OWNER_USERNAME, kb=_back())
+        elif sec == "donate":
+            tg.edit(chat_id, mid, "☕ Terima kasih atas dukunganmu untuk ECLIPSE!", kb=_back())
         elif sec == "tools":
             if sub == "pw":
                 tg.edit(chat_id, mid, "🔑 <b>Generator password</b>\nPilih panjangnya:",
