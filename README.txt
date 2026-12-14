@@ -67,3 +67,19 @@ CATATAN
   ekstensi "Get cookies.txt") di folder yang sama dengan bot.py.
 - Update yt-dlp kalau ada situs yang tiba-tiba error:
      pip3 install -U yt-dlp
+
+
+INTEGRASI MANOLO AI
+-------------------
+Manolo dipakai sebagai library di belakang ECLIPSE. Bot Telegram, token,
+menu, downloader, tombol, admin, dan fitur lama tetap memakai ECLIPSE.
+Jangan jalankan proses polling Manolo terpisah dengan token ECLIPSE yang sama.
+
+Railway Variables yang diperlukan:
+- BOT_TOKEN (atau TELEGRAM_BOT_TOKEN) = token bot ECLIPSE yang sudah ada
+- GOOGLE_API_KEY atau GEMINI_API_KEY = API key Gemini milik pemilik bot
+- MANOLO_AI=1 untuk mengaktifkan Manolo; set 0 untuk kembali ke AI lama
+
+Dependensi manolo-bot dipasang otomatis dari requirements.txt. Integrasi
+memerlukan Python 3.12 atau lebih baru. Bila Manolo gagal dimuat, jalur AI
+lama ECLIPSE tetap menjadi fallback.
