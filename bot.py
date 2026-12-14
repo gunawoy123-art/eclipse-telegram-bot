@@ -898,12 +898,7 @@ def handle_message(msg):
             send(chat_id, "⚠️ Terlalu banyak pesan sekaligus. Tunggu sebentar ya.")
         return
 
-    # verifikasi user baru
-    if security.need_captcha(uid):
-        send(chat_id, "🔐 <b>Verifikasi dulu ya</b>\n\nTekan tombol di bawah untuk mulai.",
-             kb={"inline_keyboard": [[{"text": "✅ Saya bukan robot", "callback_data": "ver|ok"}]]},
-             reply_to=mid)
-        return
+    # Verifikasi/captcha user baru dinonaktifkan sesuai konfigurasi bot.
 
     if msg.get("document"):
         try:

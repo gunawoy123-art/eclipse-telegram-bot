@@ -1,26 +1,12 @@
-# ==== KONFIGURASI FITUR AI (opsional) ====
-# Isi file ini dengan API key MILIK KAMU SENDIRI, lalu jalankan ulang bot.
-# Tanpa key: bot tetap jalan penuh — fitur AI memakai jalur GRATIS otomatis
-# (batas ±1 jawaban/45 detik, analisis gambar belum bisa).
-# Isi key kalau mau tanpa batas + jawaban lebih bagus.
-#
-# Contoh (OpenAI / layanan apa pun yang kompatibel gaya OpenAI):
-# AI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxx
-# Opsional: beberapa key provider yang sama, pisahkan koma (jangan commit key asli)
-# AI_API_KEYS=key_pertama,key_kedua
-# AI_API_KEY_2=key_cadangan
+# Gemini chat (utama) - dapatkan key milik sendiri dari Google AI Studio
+GEMINI_API_KEY=ISI_KEY_GEMINI_MILIK_SENDIRI
+GEMINI_MODEL=gemini-2.5-flash
+
+# Image generation Flux via Pollinations Gen API (secret key milik sendiri)
+POLLINATIONS_TOKEN=ISI_SECRET_KEY_POLLINATIONS
+POLLINATIONS_IMAGE_MODEL=black-forest-labs/flux.1-schnell
+
+# Opsional: fallback provider kompatibel OpenAI
+# AI_API_KEY=ISI_API_KEY_CADANGAN
 # AI_BASE_URL=https://api.openai.com/v1
 # AI_MODEL=gpt-4o-mini
-# IMAGE_MODEL=gpt-image-1
-#
-# Kalau pakai penyedia lain yang kompatibel OpenAI, ganti AI_BASE_URL, contoh:
-# AI_BASE_URL=https://api.deepseek.com/v1      (model: deepseek-chat)
-# AI_BASE_URL=https://openrouter.ai/api/v1     (model: openai/gpt-4o-mini)
-#
-# Hapus background (remove.bg) — daftar gratis di https://www.remove.bg/api
-# REMOVEBG_KEY=xxxxxxxxxxxxxxxx
-#
-# Pencarian Google resmi (opsional, gratis 100 query/hari):
-# https://developers.google.com/custom-search/v1/overview
-# GOOGLE_CSE_KEY=xxxxxxxx
-# GOOGLE_CSE_CX=xxxxxxxx

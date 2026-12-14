@@ -10,7 +10,7 @@ FITUR BARU (v2)
 - Kreatif: AI image, logo, anime, poster, thumbnail (mode gratis otomatis),
   hapus background (butuh key remove.bg)
 - Premium: riwayat percakapan, jawaban lebih panjang, prioritas
-- Keamanan: verifikasi user baru, anti-spam, anti-flood, rate limit,
+- Keamanan: captcha user baru nonaktif, anti-spam, anti-flood, rate limit,
   blacklist, admin whitelist, log aktivitas
 - Admin: /admin /users /log /ban /unban /premium /bc
 - AI & gambar jalan TANPA API key (mode gratis, ada jeda antre). Isi ai_key.txt

@@ -119,7 +119,7 @@ Cek status:    tombol 👑 Status premium
 ═══════════════════════════════════════════════════════════════
 7. KEAMANAN (otomatis, tidak perlu diatur)
 ═══════════════════════════════════════════════════════════════
-✅ Verifikasi user baru     — sekali tekan tombol "Saya bukan robot"
+⛔ Verifikasi user baru     — dinonaktifkan
 ✅ Anti-spam                — maks 25 pesan/menit per user
 ✅ Anti-flood               — pesan identik 4x beruntun → dibisukan 45 detik
 ✅ Rate limit               — pembatasan otomatis per user
@@ -250,3 +250,12 @@ ECLIPSE V5.3 — MENU CALLBACK & STATIC FILE ANALYZER
 - Tools menyediakan APK Analyzer untuk pemeriksaan statis metadata/hash dan daftar isi APK/ZIP, serta cuplikan teks SH/SMALI/DEX metadata.
 - File tidak dieksekusi. Analyzer tidak membypass lisensi, DRM, autentikasi, atau proteksi aplikasi pihak lain.
 - Untuk memakai analyzer: buka /menu > Tools > APK Analyzer, lalu kirim file sebagai dokumen Telegram (maksimal 20 MB).
+
+
+V5.9 - AI GEMINI + IMAGE FLUX
+- Captcha/verifikasi user baru dinonaktifkan. Anti-spam dan rate limit tetap aktif.
+- Chat AI memakai Gemini API (model default gemini-2.5-flash), lalu fallback yang tersedia.
+- Image generation memakai Flux melalui Pollinations Gen API.
+- Isi GEMINI_API_KEY dan POLLINATIONS_TOKEN di Railway Variables atau ai_key.txt.
+- API key rahasia harus dibuat oleh pemilik bot sendiri; jangan memakai key bocor atau membagikannya.
+- Kuota gratis, model, dan ketersediaan layanan mengikuti kebijakan provider dan dapat berubah.
