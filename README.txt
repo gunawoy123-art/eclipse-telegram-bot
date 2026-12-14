@@ -13,12 +13,8 @@ FITUR BARU (v2)
 - Keamanan: verifikasi user baru, anti-spam, anti-flood, rate limit,
   blacklist, admin whitelist, log aktivitas
 - Admin: /admin /users /log /ban /unban /premium /bc
-- Get Key: /getkey (captcha -> vplink -> key), /key KODE, /keygen, /keylist,
-  /setgetkey, /setvplink, /gate on|off, /setwait, /setkeydur, /keyapi
 - AI & gambar jalan TANPA API key (mode gratis, ada jeda antre). Isi ai_key.txt
   kalau mau tanpa batas.
-- Get Key: /getkey (captcha -> vplink -> key), /key KODE, /keygen, /keylist,
-  /setgetkey, /setvplink, /gate on|off, /setwait, /setkeydur, /keyapi
 - AI & gambar jalan TANPA API key (mode gratis, ada jeda antre). Isi ai_key.txt
   kalau mau tanpa batas.
 

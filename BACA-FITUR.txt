@@ -200,37 +200,26 @@ Situs downloader tiba-tiba error
 ═══════════════════════════════════════════════════════════════
 Alur untuk user (harus berurutan, tidak bisa dilompati):
 
-1. /getkey  → muncul soal captcha (matematika). Pilih jawaban yang benar.
 2. VPLINK   → tombol "Buka VPLink" (kalau admin sudah mengisi link-nya).
               Selesaikan halamannya, tunggu jeda minimum, lalu tekan
               "✅ Sudah selesai, lanjut".
-3. KEY      → tombol "🔑 Buka Halaman Getkey" → salin key di sana →
               kembali ke bot → tempel key-nya (boleh /key KODE, atau kirim kodenya saja).
               Akun langsung jadi Premium sesuai durasi yang diset admin.
 
 Perintah user:
-  /getkey            mulai alur (captcha → vplink → key)
   /key KODE          aktivasi key langsung
   <tempel kode>      bot mendeteksi sendiri format key
   tombol Status key  lihat sisa masa aktif
 
 Perintah admin:
-  /setgetkey <url>   ganti halaman getkey (default https://aincradmod.com/getkey)
-  /setvplink <url>   isi link gerbang langkah 2 (/setvplink off untuk mematikan)
   /gate on|off       aktif/nonaktifkan gerbang captcha+vplink
   /setwait <detik>   jeda minimum setelah captcha (default 5)
   /setkeydur <jam>   durasi premium per key (default 24 jam)
-  /keyapi <url>      opsional: verifikasi key ke situs, pakai {key}
-                     contoh: /keyapi https://aincradmod.com/api/verify?key={key}
-                     /keyapi off untuk mematikan
-  /keygen <jumlah>   buat stok key (format ECL-XXXX-XXXX-XXXX)
-  /keylist           lihat key terakhir
   /keydel <key>      hapus key
   Panel admin → "Kelola Key" untuk ringkasan
 
 Catatan:
 - Satu key hanya bisa dipakai satu akun.
-- Tanpa /keyapi: key berformat wajar diterima sekali (dicatat di database),
   jadi key yang sama tidak bisa dipakai akun lain.
 - Nambah key saat masih aktif = masa aktif ditambah, bukan direset.
 - Captcha berlaku 15 menit, sesi setelah lolos gerbang berlaku 6 jam.
