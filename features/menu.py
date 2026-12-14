@@ -7,7 +7,7 @@ import html
 
 import store
 import security
-from features import ai, tools, getkey, internet, game
+from features import ai, tools, internet, game
 from features.tgapi import tg
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
@@ -144,7 +144,6 @@ def kb_prem():
     rows = [
         [_btn("📜 Riwayat", "a|hist"), _btn("👤 Profil", "a|profile")],
         [_btn("🏆 Leaderboard", "a|board"), _btn("👑 Status premium", "a|prem")],
-        [_btn("🔑 Ambil Key", "a|getkey")],
         [_btn("⬅️ Menu", "m|home")],
     ]
     return _kb(rows)
@@ -170,7 +169,7 @@ def kb_adm():
 
 
 def kb_rows(rows):
-    """Bangun keyboard inline dari data rows modul getkey."""
+    """Bangun keyboard inline dari data rows."""
     out = []
     for row in rows:
         line = []
@@ -181,14 +180,6 @@ def kb_rows(rows):
                 line.append(_btn(b["text"], b.get("data") or "m|home"))
         out.append(line)
     return _kb(out)
-
-
-def kb_getkey():
-    return _kb([
-        [{"text": "🔑 Buka Halaman Getkey", "url": getkey.url()}],
-        [_btn("📋 Tempel Key", "a|keyin")],
-        [_btn("👑 Status key", "a|keystatus"), _btn("⬅️ Menu", "m|home")],
-    ])
 
 
 def kb_dl():
@@ -219,7 +210,6 @@ HELP_TEXT = (
     "/start atau /menu — tampilkan menu utama\n"
     "/profile — profil dan statistik akun\n"
     "/leaderboard — papan peringkat\n"
-    "/getkey — halaman pengambilan key premium\n"
     "/internet — pencarian Wikipedia, kamus, dan IP publik\n"
     "/game — mini-game dadu, koin, dan tebak angka\n"
     "/tools — kumpulan alat utilitas\n\n"
@@ -254,7 +244,7 @@ def run_action(uid, chat_id, action, extra, mid=None, text=""):
         prem = "🛡️ Admin" if security.is_admin(uid) else ("👑 Premium" if store.is_premium(uid) else "Gratis")
         until = store.premium_until(uid)
         if until > time.time():
-            prem += " (s/d %s)" % getkey.pretty_until(until)
+            prem += " (aktif)"
         txt = ("👤 <b>Profil</b>\n\n"
                "Nama: %s\nID: <code>%d</code>\nStatus: %s\n"
                "Pesan: %d\nFitur AI dipakai: %d\nUnduhan: %d\n"
@@ -319,38 +309,6 @@ def run_action(uid, chat_id, action, extra, mid=None, text=""):
                "• Blacklist: %d user\n• Verifikasi user baru: ON\n"
                "• Log aktivitas: ON") % s["banned"]
         tg.say(chat_id, txt, kb=_back())
-        return True
-
-    if action == "adm_keys":
-        if not security.is_admin(uid):
-            tg.say(chat_id, "Khusus admin.", kb=_back())
-            return True
-        st = getkey.admin_stats()
-        rows = store.key_list(10)
-        out = ["🔑 <b>Kelola Key</b>\n\n"
-               "Total key: %d\nSudah dipakai: %d\nPremium aktif: %d\n\n"
-               "Link getkey: %s\nVPLink: %s\nGerbang: %s\nJeda: %d detik\n"
-               "Durasi per key: %d jam\nVerifikasi API: %s\n\n"
-               "<b>Perintah:</b>\n"
-               "/setgetkey &lt;url&gt; — ganti link getkey\n"
-               "/setvplink &lt;url&gt; — ganti shortlink gerbang (/setvplink off)\n"
-               "/gate on|off — aktif/nonaktifkan captcha+vplink\n"
-               "/setwait &lt;detik&gt; — jeda minimum setelah captcha\n"
-               "/setkeydur &lt;jam&gt; — durasi premium per key\n"
-               "/keyapi &lt;url&gt; — endpoint verifikasi ({key}), /keyapi off\n"
-               "/keygen &lt;jumlah&gt; — buat key batch (buat stok)\n"
-               "/keylist — 10 key terakhir\n"
-               "/keydel &lt;key&gt; — hapus key"
-               % (st["total"], st["used"], st["active"], tg.e(getkey.url()),
-                  tg.e(getkey.vplink() or "belum diset"),
-                  "AKTIF" if getkey.gate_on() else "nonaktif", getkey.wait_seconds(),
-                  getkey.hours(), tg.e(getkey.verify_api() or "belum diset"))]
-        if rows:
-            out.append("\n<b>Terakhir:</b>")
-            for r in rows[:10]:
-                stat = "✅ dipakai" if r.get("used_by") else "○ belum"
-                out.append("<code>%s</code> · %s" % (tg.e(r["key"]), stat))
-        tg.say(chat_id, "\n".join(out)[:3900], kb=_back())
         return True
 
     if action in ("adm_stats", "adm_log", "adm_bl"):
@@ -453,10 +411,6 @@ def handle_command(uid, chat_id, mid, text):
     rest_orig = text[len(cmd):].strip()
 
     if cmd in ("/menu", "/start"):
-        if rest_orig.strip().lower() in ("getkey", "key"):
-            kind, txt, rows = getkey.screen(uid)
-            tg.say(chat_id, txt, kb=kb_rows(rows), reply_to=mid)
-            return True
         if os.path.isfile(MENU_VIDEO):
             if not tg.video(chat_id, MENU_VIDEO, caption=HOME, kb=kb_home(uid), reply_to=mid):
                 tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
@@ -466,21 +420,6 @@ def handle_command(uid, chat_id, mid, text):
     if cmd == "/help":
         tg.say(chat_id, HELP_TEXT, kb=kb_home(uid), reply_to=mid)
         return True
-    if cmd in ("/getkey", "/ambilkey", "/key"):
-        if cmd == "/key" and rest_orig:
-            ok, msg = getkey.redeem(uid, rest_orig)
-            if ok:
-                tg.say(chat_id, msg, kb=_back(), reply_to=mid)
-            else:
-                kind, txt, rows = getkey.screen(uid)
-                tg.say(chat_id, msg + "\n\n" + txt, kb=kb_rows(rows), reply_to=mid)
-            return True
-        kind, txt, rows = getkey.screen(uid)
-        tg.say(chat_id, txt, kb=kb_rows(rows), reply_to=mid)
-        return True
-    if cmd in ("/setgetkey", "/setvplink", "/gate", "/setkeydur", "/setwait",
-               "/keyapi", "/keygen", "/keylist", "/keydel"):
-        return admin_key_command(uid, chat_id, mid, cmd, rest_orig)
     if cmd == "/tools":
         tg.say(chat_id, "🛠️ <b>Tools</b>\nPilih alatnya:", kb=kb_tools(), reply_to=mid)
         return True
@@ -556,100 +495,6 @@ def handle_command(uid, chat_id, mid, text):
         return True
     return False
 
-
-def admin_key_command(uid, chat_id, mid, cmd, rest):
-    if not security.is_admin(uid):
-        tg.say(chat_id, "Khusus admin.", reply_to=mid)
-        return True
-    val = (rest or "").strip()
-    if cmd == "/setgetkey":
-        if not val.startswith("http"):
-            tg.say(chat_id, "Pakai: <code>/setgetkey https://aincradmod.com/getkey</code>",
-                   reply_to=mid)
-            return True
-        getkey.set_url(val)
-        tg.say(chat_id, "✅ Link getkey diganti:\n%s" % tg.e(getkey.url()), reply_to=mid)
-        return True
-    if cmd == "/setkeydur":
-        if not val.isdigit():
-            tg.say(chat_id, "Pakai: <code>/setkeydur 24</code> (jam)", reply_to=mid)
-            return True
-        getkey.set_hours(int(val))
-        tg.say(chat_id, "✅ Satu key sekarang = %d jam premium." % getkey.hours(), reply_to=mid)
-        return True
-    if cmd == "/setvplink":
-        if val.lower() in ("off", "hapus", "0", "-"):
-            getkey.set_vplink("")
-            tg.say(chat_id, "✅ VPLink dimatikan. Alur jadi: captcha → key.", reply_to=mid)
-            return True
-        if not val.startswith("http"):
-            tg.say(chat_id, "Pakai: <code>/setvplink https://shortlink-kamu.com/abc</code>\n"
-                            "Atau <code>/setvplink off</code>.", reply_to=mid)
-            return True
-        getkey.set_vplink(val)
-        tg.say(chat_id, "✅ VPLink gerbang diset:\n%s" % tg.e(getkey.vplink()), reply_to=mid)
-        return True
-    if cmd == "/gate":
-        if val.lower() in ("on", "1", "aktif"):
-            getkey.set_gate(True)
-            tg.say(chat_id, "✅ Gerbang keamanan AKTIF — alur: captcha → vplink → key.",
-                   reply_to=mid)
-        elif val.lower() in ("off", "0", "mati"):
-            getkey.set_gate(False)
-            tg.say(chat_id, "✅ Gerbang keamanan NONAKTIF — user langsung bisa tempel key.",
-                   reply_to=mid)
-        else:
-            tg.say(chat_id, "Pakai: <code>/gate on</code> atau <code>/gate off</code>",
-                   reply_to=mid)
-        return True
-    if cmd == "/setwait":
-        if not val.isdigit():
-            tg.say(chat_id, "Pakai: <code>/setwait 5</code> (detik minimum sebelum lanjut)",
-                   reply_to=mid)
-            return True
-        getkey.set_wait(int(val))
-        tg.say(chat_id, "✅ Jeda minimum setelah captcha: %d detik." % getkey.wait_seconds(),
-               reply_to=mid)
-        return True
-    if cmd == "/keyapi":
-        if val.lower() in ("off", "hapus", "0", "-"):
-            getkey.set_verify_api("")
-            tg.say(chat_id, "✅ Verifikasi API dimatikan (key valid format langsung diterima).",
-                   reply_to=mid)
-            return True
-        if not val.startswith("http"):
-            tg.say(chat_id, "Pakai: <code>/keyapi https://situs.com/api/verify?key={key}</code>\n"
-                            "Atau <code>/keyapi off</code>.", reply_to=mid)
-            return True
-        getkey.set_verify_api(val)
-        tg.say(chat_id, "✅ Verifikasi key lewat API diset:\n<code>%s</code>"
-               % tg.e(getkey.verify_api()), reply_to=mid)
-        return True
-    if cmd == "/keygen":
-        n = int(val) if val.isdigit() else 10
-        keys = getkey.gen_keys(n)
-        tg.say(chat_id, "🔑 <b>%d key baru</b>\n\n%s\n\nTempel daftar ini ke stok getkey kamu."
-               % (len(keys), tg.e("\n".join(keys))), reply_to=mid)
-        return True
-    if cmd == "/keylist":
-        rows = store.key_list(15)
-        if not rows:
-            tg.say(chat_id, "Belum ada key.", reply_to=mid)
-            return True
-        out = ["🔑 <b>Key terakhir</b>\n"]
-        for r in rows:
-            stat = "dipakai %s" % r["used_by"] if r.get("used_by") else "belum"
-            out.append("<code>%s</code> · %s" % (tg.e(r["key"]), stat))
-        tg.say(chat_id, "\n".join(out), reply_to=mid)
-        return True
-    if cmd == "/keydel":
-        if not val:
-            tg.say(chat_id, "Pakai: <code>/keydel KODE-KEY</code>", reply_to=mid)
-            return True
-        store.key_del(getkey.normalize(val))
-        tg.say(chat_id, "🗑 Key dihapus.", reply_to=mid)
-        return True
-    return True
 
 
 def admin_command(uid, chat_id, mid, cmd, rest, text):
@@ -749,10 +594,6 @@ ASK = {
 def handle_state(uid, chat_id, mid, st, text):
     act = st["action"]
 
-    if act == "key":
-        ok, msg = getkey.redeem(uid, text)
-        tg.say(chat_id, msg, kb=kb_getkey() if ok else _back())
-        return True
     extra = st.get("extra")
 
     if act == "qr":
@@ -866,13 +707,6 @@ def handle_text(uid, chat_id, mid, text):
     if URL_RE.search(text):
         return False        # biar handler downloader yang urus
 
-    cand = getkey.normalize(text)
-    if (len(cand) >= 8 and getkey.KEY_RE.match(cand)
-            and ("-" in cand or "_" in cand or len(cand) >= 16)):
-        ok, msg = getkey.redeem(uid, cand)
-        tg.say(chat_id, msg, kb=kb_getkey() if ok else _back(), reply_to=mid)
-        return True
-
     tg.say(chat_id, "Itu bukan link. Kirim link video untuk diunduh, atau pilih menu di bawah 👇",
            kb=kb_home(uid), reply_to=mid)
     return True
@@ -885,45 +719,6 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
             security.verify(uid)
             tg.api("answerCallbackQuery", callback_query_id=cb_id, text="✅ Terverifikasi")
             tg.say(chat_id, "✅ Terverifikasi! Selamat datang.\n\n" + HOME, kb=kb_home(uid))
-        return True
-
-    if data.startswith("g|"):
-        gp = data.split("|")
-        step = gp[1] if len(gp) > 1 else ""
-        if step == "cap":
-            res = getkey.answer_captcha(uid, gp[2] if len(gp) > 2 else "")
-            if res == "ok":
-                tg.api("answerCallbackQuery", callback_query_id=cb_id,
-                       text="✅ Benar, lanjut ke langkah berikutnya")
-                kind, txt, rows = getkey.screen(uid)
-                tg.edit(chat_id, mid, txt, kb=kb_rows(rows))
-            elif res == "wrong":
-                tg.api("answerCallbackQuery", callback_query_id=cb_id,
-                       text="❌ Salah, coba lagi", show_alert=True)
-            else:
-                tg.api("answerCallbackQuery", callback_query_id=cb_id,
-                       text="⌛ Sesi habis, soal baru dibuat", show_alert=True)
-                kind, txt, rows = getkey.screen(uid)
-                tg.edit(chat_id, mid, txt, kb=kb_rows(rows))
-            return True
-        if step == "vpok":
-            res = getkey.confirm_vplink(uid)
-            if res == "ok":
-                tg.api("answerCallbackQuery", callback_query_id=cb_id, text="✅ Lanjut")
-                kind, txt, rows = getkey.screen(uid)
-                tg.edit(chat_id, mid, txt, kb=kb_rows(rows))
-            elif res == "wait":
-                st = store.gate_get(uid) or {}
-                left = getkey.wait_seconds() - (int(time.time()) - int(st.get("at") or 0))
-                tg.api("answerCallbackQuery", callback_query_id=cb_id,
-                       text="Tunggu %d detik lagi ya (buka dulu vplink-nya)" % max(1, left),
-                       show_alert=True)
-            else:
-                tg.api("answerCallbackQuery", callback_query_id=cb_id,
-                       text="⌛ Sesi habis, mulai ulang", show_alert=True)
-                kind, txt, rows = getkey.screen(uid)
-                tg.edit(chat_id, mid, txt, kb=kb_rows(rows))
-            return True
         return True
 
     if not data.startswith(("m|", "a|")):
@@ -988,24 +783,6 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
     # aksi
     act = parts[1] if len(parts) > 1 else ""
     val = parts[2] if len(parts) > 2 else ""
-
-    if act in ("getkey", "keyin", "keystatus"):
-        if act == "getkey":
-            kind, txt, rows = getkey.screen(uid)
-            tg.edit(chat_id, mid, txt, kb=kb_rows(rows))
-        elif act == "keyin":
-            if not getkey.gate_passed(uid) and not security.is_admin(uid):
-                kind, txt, rows = getkey.screen(uid)
-                tg.edit(chat_id, mid, "🔐 Selesaikan dulu langkahnya ya.\n\n" + txt,
-                        kb=kb_rows(rows))
-                return True
-            _set_state(uid, "key")
-            tg.say(chat_id, "🔑 Tempel key kamu di sini ya.\n"
-                            "Contoh: <code>ECL-XXXX-XXXX-XXXX</code>", kb=kb_getkey())
-        else:
-            tg.say(chat_id, getkey.status_text(uid),
-                   kb=kb_getkey() if getkey.gate_passed(uid) else _back())
-        return True
 
     if act == "inetsearch":
         _set_state(uid, "inetsearch")

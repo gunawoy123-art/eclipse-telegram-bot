@@ -173,27 +173,37 @@ def chat(system, user, max_tokens=1200, temperature=0.7, images=None):
     payload = {"model": MODEL, "messages": msgs, "max_tokens": max_tokens,
                "temperature": temperature}
     last = ""
+    rate_limited = False
     for key in keys:
-        for attempt in range(2):
+        try:
+            r = requests.post(BASE_URL + "/chat/completions", headers=_headers(key),
+                              data=json.dumps(payload), timeout=180)
             try:
-                r = requests.post(BASE_URL + "/chat/completions", headers=_headers(key),
-                                  data=json.dumps(payload), timeout=180)
                 j = r.json()
-                if r.status_code == 429:
-                    last = "429 rate limit; coba key berikutnya"
-                    time.sleep(2 + attempt * 2)
-                    continue
-                if r.status_code in (401, 403):
-                    last = "API key ditolak oleh provider"
-                    break
-                if r.status_code != 200:
-                    last = str(j.get("error", {}).get("message") or j)[:160]
-                    break
-                return (j["choices"][0]["message"]["content"] or "").strip(), None
-            except Exception as e:
-                last = str(e)[:160]
-                if attempt == 0: time.sleep(2)
-    return None, last or "semua API key gagal"
+            except Exception:
+                j = {}
+            if r.status_code == 429:
+                # Jangan mengulang key yang sama: langsung coba key berikutnya.
+                rate_limited = True
+                last = "Provider sedang membatasi permintaan atau kuota API habis"
+                continue
+            if r.status_code in (401, 403):
+                last = "API key ditolak oleh provider"
+                continue
+            if r.status_code != 200:
+                last = str(j.get("error", {}).get("message") or "HTTP %s" % r.status_code)[:160]
+                continue
+            return (j["choices"][0]["message"]["content"] or "").strip(), None
+        except Exception as e:
+            last = str(e)[:160]
+
+    # Jika seluruh key berkuota/rate-limited, coba layanan gratis agar bot tetap bisa menjawab.
+    free_out, free_err = _free_chat(system, user, images)
+    if free_out:
+        return free_out, None
+    if rate_limited:
+        return None, "Layanan AI sedang mencapai batas penggunaan. Coba lagi nanti atau periksa kuota/billing API key."
+    return None, last or free_err or "Semua jalur AI sedang tidak tersedia"
 
 
 # -------------------------------------------------------- tugas tetap AI ----
