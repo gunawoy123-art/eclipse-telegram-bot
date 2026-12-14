@@ -244,3 +244,9 @@ Key tidak disediakan/dicari dari repositori publik; gunakan key milik sendiri
 dan simpan sebagai Railway Variables atau file lokal yang tidak diunggah ke Git.
 Penyedia yang tidak kompatibel OpenAI atau model/fitur yang tidak didukung endpoint
 tersebut tidak otomatis kompatibel.
+
+ECLIPSE V5.3 — MENU CALLBACK & STATIC FILE ANALYZER
+- Navigasi menu kini memakai fallback: bila edit pesan gagal (mis. menu asal berupa video), bot mengirim pesan teks baru beserta tombol submenu.
+- Tools menyediakan APK Analyzer untuk pemeriksaan statis metadata/hash dan daftar isi APK/ZIP, serta cuplikan teks SH/SMALI/DEX metadata.
+- File tidak dieksekusi. Analyzer tidak membypass lisensi, DRM, autentikasi, atau proteksi aplikasi pihak lain.
+- Untuk memakai analyzer: buka /menu > Tools > APK Analyzer, lalu kirim file sebagai dokumen Telegram (maksimal 20 MB).
