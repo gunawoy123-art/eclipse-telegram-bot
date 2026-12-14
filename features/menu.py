@@ -7,7 +7,7 @@ import html
 
 import store
 import security
-from features import ai, tools, getkey
+from features import ai, tools, getkey, internet, game
 from features.tgapi import tg
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
@@ -54,7 +54,7 @@ def _back(row=None):
 
 
 def _ai_limits(uid):
-    return 2400 if store.is_premium(uid) else 1000
+    return 2400 if (store.is_premium(uid) or security.is_admin(uid)) else 1000
 
 
 # ------------------------------------------------------------- keyboards ----
@@ -62,11 +62,10 @@ def kb_home(uid):
     # Tata letak kategori V3, callback diarahkan ke fitur V5 yang sudah ada.
     rows = [
         [_btn("🤖 AI", "m|ai"), _btn("📥 Downloader", "m|dl")],
-        [_btn("😁 Fun", "m|creative"), _btn("🎮 Game", "m|tools")],
-        [_btn("💬 Groups", "m|sec"), _btn("🌐 Internet", "m|tools")],
-        [_btn("⚡ Main", "m|homeinfo"), _btn("🖊️ Maker", "m|creative")],
-        [_btn("👑 Owner", "m|owner"), _btn("🖼️ Sticker", "m|creative")],
-        [_btn("🛠️ Tools", "m|tools"), _btn("👤 User", "m|user")],
+        [_btn("🌐 Internet", "m|internet"), _btn("🎮 Game", "m|game")],
+        [_btn("🛠️ Tools", "m|tools"), _btn("🎨 Kreatif", "m|creative")],
+        [_btn("💬 Groups", "m|sec"), _btn("👤 User", "m|user")],
+        [_btn("⚡ Main", "m|homeinfo"), _btn("👑 Owner", "m|owner")],
         [{"text": "🌍 Join Group", "url": os.getenv("JOIN_URL", "https://t.me/")},
          {"text": "💌 Owner", "url": os.getenv("OWNER_URL", "https://t.me/Silence_mex")}],
         [_btn("☕ Donate", "m|donate")],
@@ -80,6 +79,22 @@ def kb_tools():
         [_btn("🔗 Shortlink", "a|short"), _btn("🧮 Kalkulator", "a|calc")],
         [_btn("🔤 Konversi teks", "m|tools|conv"), _btn("🔎 Cari info", "a|search")],
         [_btn("📄 Analisis file", "a|fileinfo"), _btn("📥 Info link", "m|dl")],
+        [_btn("⬅️ Menu", "m|home")],
+    ])
+
+
+def kb_internet():
+    return _kb([
+        [_btn("🔎 Cari Wikipedia", "a|inetsearch"), _btn("📖 Definisi kata", "a|define")],
+        [_btn("🌍 Cek IP publik", "a|ip")],
+        [_btn("⬅️ Menu", "m|home")],
+    ])
+
+
+def kb_game():
+    return _kb([
+        [_btn("🎲 Lempar dadu", "a|dice"), _btn("🪙 Lempar koin", "a|coin")],
+        [_btn("🧠 Tebak angka 1–20", "a|guess")],
         [_btn("⬅️ Menu", "m|home")],
     ])
 
@@ -204,7 +219,10 @@ HELP_TEXT = (
     "/start atau /menu — tampilkan menu utama\n"
     "/profile — profil dan statistik akun\n"
     "/leaderboard — papan peringkat\n"
-    "/getkey — halaman pengambilan key premium\n\n"
+    "/getkey — halaman pengambilan key premium\n"
+    "/internet — pencarian Wikipedia, kamus, dan IP publik\n"
+    "/game — mini-game dadu, koin, dan tebak angka\n"
+    "/tools — kumpulan alat utilitas\n\n"
     "<b>AI & kreatif</b>\n"
     "/imagine &lt;prompt&gt; — buat gambar AI\n"
     "/code &lt;teks&gt; — bantuan coding\n"
@@ -233,7 +251,7 @@ def run_action(uid, chat_id, action, extra, mid=None, text=""):
     """Jalankan aksi yang tidak butuh input tambahan."""
     if action == "profile":
         u = store.get_user(uid) or {}
-        prem = "👑 Premium" if store.is_premium(uid) else "Gratis"
+        prem = "🛡️ Admin" if security.is_admin(uid) else ("👑 Premium" if store.is_premium(uid) else "Gratis")
         until = store.premium_until(uid)
         if until > time.time():
             prem += " (s/d %s)" % getkey.pretty_until(until)
@@ -263,7 +281,7 @@ def run_action(uid, chat_id, action, extra, mid=None, text=""):
         return True
 
     if action == "hist":
-        if not store.is_premium(uid):
+        if not store.is_premium(uid) and not security.is_admin(uid):
             tg.say(chat_id, "📜 Riwayat percakapan khusus member 👑 Premium.\n\n"
                             "Minta admin mengaktifkan premium untuk akunmu.", kb=_back())
             return True
@@ -280,7 +298,7 @@ def run_action(uid, chat_id, action, extra, mid=None, text=""):
         return True
 
     if action == "prem":
-        on = store.is_premium(uid)
+        on = store.is_premium(uid) or security.is_admin(uid)
         txt = ("👑 <b>Status Premium</b>\n\nKamu: %s\n\n"
                "<b>Fitur premium:</b>\n"
                "• Riwayat percakapan\n"
@@ -465,6 +483,12 @@ def handle_command(uid, chat_id, mid, text):
         return admin_key_command(uid, chat_id, mid, cmd, rest_orig)
     if cmd == "/tools":
         tg.say(chat_id, "🛠️ <b>Tools</b>\nPilih alatnya:", kb=kb_tools(), reply_to=mid)
+        return True
+    if cmd == "/internet":
+        tg.say(chat_id, "🌐 <b>Internet</b>\nPilih layanan:", kb=kb_internet(), reply_to=mid)
+        return True
+    if cmd == "/game":
+        tg.say(chat_id, "🎮 <b>Game</b>\nPilih permainan:", kb=kb_game(), reply_to=mid)
         return True
     if cmd == "/creative":
         tg.say(chat_id, "🖼️ <b>Kreatif</b>\nPilih:", kb=kb_creative(), reply_to=mid)
@@ -761,6 +785,45 @@ def handle_state(uid, chat_id, mid, st, text):
         return True
     if act == "search":
         return do_search(uid, chat_id, text)
+    if act == "inetsearch":
+        try:
+            results = internet.search(text, 5)
+            if not results:
+                tg.say(chat_id, "Tidak ada hasil yang cocok.", kb=kb_internet())
+            else:
+                lines = ["🌐 <b>Hasil pencarian Wikipedia</b>\n"]
+                for i, item in enumerate(results, 1):
+                    lines.append("%d. <b>%s</b>\n%s\n%s" % (i, tg.e(item["title"]), tg.e(item["snippet"][:260]), tg.e(item["url"])))
+                tg.say(chat_id, "\n\n".join(lines)[:3900], kb=kb_internet())
+        except Exception as e:
+            tg.say(chat_id, "❌ Pencarian gagal: %s" % tg.e(str(e)[:150]), kb=kb_internet())
+        return True
+    if act == "define":
+        try:
+            defs = internet.define(text)
+            if not defs:
+                tg.say(chat_id, "Kata tidak ditemukan.", kb=kb_internet())
+            else:
+                lines = ["📖 <b>Definisi: %s</b>\n" % tg.e(text)]
+                lines += ["• <i>%s</i>: %s" % (tg.e(pos), tg.e(desc)) for pos, desc in defs]
+                tg.say(chat_id, "\n".join(lines), kb=kb_internet())
+        except Exception as e:
+            tg.say(chat_id, "❌ Kamus gagal diakses: %s" % tg.e(str(e)[:150]), kb=kb_internet())
+        return True
+    if act == "guess":
+        result = game.guess_result(extra, text)
+        if result == "invalid":
+            tg.say(chat_id, "Kirim angka 1 sampai 20.", kb=kb_game())
+            _set_state(uid, "guess", extra)
+        elif result == "range":
+            tg.say(chat_id, "Angkanya harus 1 sampai 20.", kb=kb_game())
+            _set_state(uid, "guess", extra)
+        elif result == "win":
+            tg.say(chat_id, "🎉 Benar! Angkanya %s. Main lagi?" % tg.e(text), kb=kb_game())
+        else:
+            tg.say(chat_id, "Belum tepat! Coba angka yang lebih %s." % ("besar" if result == "higher" else "kecil"), kb=kb_game())
+            _set_state(uid, "guess", extra)
+        return True
     if act == "ai":
         return do_ai(uid, chat_id, extra, text)
     if act == "img":
@@ -886,6 +949,10 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
                 tg.edit(chat_id, mid, "👑 <b>Informasi Owner</b>\nHubungi @%s untuk bantuan." % OWNER_USERNAME, kb=_back())
         elif sec == "donate":
             tg.edit(chat_id, mid, "☕ Terima kasih atas dukunganmu untuk ECLIPSE!", kb=_back())
+        elif sec == "internet":
+            tg.edit(chat_id, mid, "🌐 <b>Internet</b>\nPilih layanan internet:", kb=kb_internet())
+        elif sec == "game":
+            tg.edit(chat_id, mid, "🎮 <b>Game</b>\nPilih permainan:", kb=kb_game())
         elif sec == "tools":
             if sub == "pw":
                 tg.edit(chat_id, mid, "🔑 <b>Generator password</b>\nPilih panjangnya:",
@@ -940,6 +1007,33 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
                    kb=kb_getkey() if getkey.gate_passed(uid) else _back())
         return True
 
+    if act == "inetsearch":
+        _set_state(uid, "inetsearch")
+        tg.say(chat_id, "🔎 Kirim kata kunci yang ingin dicari di Wikipedia.", kb=_back())
+        return True
+    if act == "define":
+        _set_state(uid, "define")
+        tg.say(chat_id, "📖 Kirim satu kata bahasa Inggris yang ingin dicari artinya.", kb=_back())
+        return True
+    if act == "ip":
+        try:
+            ip = internet.public_ip()
+            tg.say(chat_id, "🌍 IP publik koneksi server bot: <code>%s</code>" % tg.e(ip), kb=kb_internet())
+        except Exception as e:
+            tg.say(chat_id, "❌ Gagal memeriksa IP: %s" % tg.e(str(e)[:150]), kb=kb_internet())
+        return True
+    if act == "dice":
+        result = tg.api("sendDice", chat_id=chat_id, emoji="🎲")
+        if not result:
+            tg.say(chat_id, "🎲 Lempar dadu belum tersedia saat ini.", kb=kb_game())
+        return True
+    if act == "coin":
+        tg.say(chat_id, game.coin(), kb=kb_game())
+        return True
+    if act == "guess":
+        _set_state(uid, "guess", game.guess_start())
+        tg.say(chat_id, "🧠 Aku sudah memilih angka 1–20. Tebak angkanya dengan mengirim satu angka!", kb=kb_game())
+        return True
     if act == "pass" or act == "passn" or act == "passw":
         n = int(val or 16)
         mode = {"pass": "campur", "passn": "angka", "passw": "huruf"}[act]

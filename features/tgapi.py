@@ -54,17 +54,12 @@ class TG:
             with open(path, "rb") as f:
                 r = self.session.post("%s/sendVideo" % self.base(), data=p,
                                       files={"video": f}, timeout=300)
-            try:
-                result = r.json()
-            except Exception:
-                result = {"ok": False, "description": "HTTP %s: %s" % (r.status_code, r.text[:300])}
+            result = r.json()
             if not result.get("ok"):
-                print("[menu-video] Telegram API HTTP %s: %s" % (r.status_code, result.get("description", "unknown error")))
-            else:
-                print("[menu-video] berhasil dikirim; message_id=%s" % ((result.get("result") or {}).get("message_id", "?")))
+                print("[menu-video] Telegram API: %s" % result.get("description", "unknown error"))
             return bool(result.get("ok"))
         except Exception as ex:
-            print("[menu-video] gagal mengirim video: %s" % str(ex)[:300])
+            print("[menu-video] gagal mengirim video: %s" % str(ex)[:180])
             return False
 
     def document(self, chat_id, path, caption="", reply_to=None):

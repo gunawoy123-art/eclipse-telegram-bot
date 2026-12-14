@@ -30,7 +30,7 @@ def _read_cfg():
                 cfg[k.strip().upper()] = v.strip().strip('"').strip("'")
         except Exception:
             pass
-    for k in ("AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "IMAGE_MODEL",
+    for k in ("AI_API_KEY", "AI_API_KEYS", "AI_API_KEY_2", "AI_API_KEY_3", "AI_BASE_URL", "AI_MODEL", "IMAGE_MODEL",
               "REMOVEBG_KEY", "GOOGLE_CSE_KEY", "GOOGLE_CSE_CX",
               "POLLINATIONS_TOKEN"):
         if os.environ.get(k):
@@ -40,6 +40,7 @@ def _read_cfg():
 
 CFG = _read_cfg()
 API_KEY = CFG.get("AI_API_KEY", "")
+API_KEYS = []
 BASE_URL = (CFG.get("AI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
 MODEL = CFG.get("AI_MODEL") or "gpt-4o-mini"
 IMAGE_MODEL = CFG.get("IMAGE_MODEL") or "gpt-image-1"
@@ -48,11 +49,24 @@ CSE_KEY = CFG.get("GOOGLE_CSE_KEY", "")
 CSE_CX = CFG.get("GOOGLE_CSE_CX", "")
 POLL_TOKEN = CFG.get("POLLINATIONS_TOKEN", "")
 
+def _collect_keys(cfg):
+    raw = [cfg.get("AI_API_KEY", ""), cfg.get("AI_API_KEYS", "")]
+    raw.extend(v for k, v in sorted(cfg.items()) if re.fullmatch(r"AI_API_KEY_\d+", k))
+    out = []
+    for value in raw:
+        for key in re.split(r"[,;\s]+", str(value or "")):
+            key = key.strip()
+            if key and key not in out:
+                out.append(key)
+    return out
+
+API_KEYS = _collect_keys(CFG)
+
 UA = "Mozilla/5.0 (compatible; tg-bot/1.0)"
 
 
 def has_key():
-    return bool(API_KEY)
+    return bool(API_KEYS or API_KEY)
 
 
 def ready():
@@ -61,9 +75,10 @@ def ready():
 
 
 def reload_cfg():
-    global CFG, API_KEY, BASE_URL, MODEL, IMAGE_MODEL, REMOVEBG_KEY, CSE_KEY, CSE_CX, POLL_TOKEN
+    global CFG, API_KEY, API_KEYS, BASE_URL, MODEL, IMAGE_MODEL, REMOVEBG_KEY, CSE_KEY, CSE_CX, POLL_TOKEN
     CFG = _read_cfg()
     API_KEY = CFG.get("AI_API_KEY", "")
+    API_KEYS = _collect_keys(CFG)
     BASE_URL = (CFG.get("AI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
     MODEL = CFG.get("AI_MODEL") or "gpt-4o-mini"
     IMAGE_MODEL = CFG.get("IMAGE_MODEL") or "gpt-image-1"
@@ -74,8 +89,8 @@ def reload_cfg():
     return ready()
 
 
-def _headers():
-    return {"Authorization": "Bearer %s" % API_KEY, "Content-Type": "application/json"}
+def _headers(key=None):
+    return {"Authorization": "Bearer %s" % (key or API_KEY), "Content-Type": "application/json"}
 
 
 FREE_TEXT = "https://text.pollinations.ai/openai"
@@ -138,7 +153,8 @@ def _free_chat(system, user, images=None):
 
 def chat(system, user, max_tokens=1200, temperature=0.7, images=None):
     """Panggil endpoint chat completions gaya OpenAI. Return (teks, error)."""
-    if not API_KEY:
+    keys = API_KEYS or ([API_KEY] if API_KEY else [])
+    if not keys:
         return _free_chat(system, user, images)
     msgs = [{"role": "system", "content": system}]
     if images:
@@ -157,23 +173,27 @@ def chat(system, user, max_tokens=1200, temperature=0.7, images=None):
     payload = {"model": MODEL, "messages": msgs, "max_tokens": max_tokens,
                "temperature": temperature}
     last = ""
-    for attempt in range(3):
-        try:
-            r = requests.post(BASE_URL + "/chat/completions", headers=_headers(),
-                              data=json.dumps(payload), timeout=180)
-            if r.status_code == 429:
-                time.sleep(4 + attempt * 3)
-                last = "429 rate limit"
-                continue
-            j = r.json()
-            if r.status_code != 200:
-                last = str(j.get("error", {}).get("message") or j)[:160]
-                continue
-            return (j["choices"][0]["message"]["content"] or "").strip(), None
-        except Exception as e:
-            last = str(e)[:160]
-            time.sleep(2)
-    return None, last
+    for key in keys:
+        for attempt in range(2):
+            try:
+                r = requests.post(BASE_URL + "/chat/completions", headers=_headers(key),
+                                  data=json.dumps(payload), timeout=180)
+                j = r.json()
+                if r.status_code == 429:
+                    last = "429 rate limit; coba key berikutnya"
+                    time.sleep(2 + attempt * 2)
+                    continue
+                if r.status_code in (401, 403):
+                    last = "API key ditolak oleh provider"
+                    break
+                if r.status_code != 200:
+                    last = str(j.get("error", {}).get("message") or j)[:160]
+                    break
+                return (j["choices"][0]["message"]["content"] or "").strip(), None
+            except Exception as e:
+                last = str(e)[:160]
+                if attempt == 0: time.sleep(2)
+    return None, last or "semua API key gagal"
 
 
 # -------------------------------------------------------- tugas tetap AI ----
@@ -225,7 +245,7 @@ def solve(q):
 
 
 def vision(path, question=""):
-    if not API_KEY:
+    if not (API_KEYS or API_KEY):
         return None, MSG_VISION_KEY
     q = question or "Jelaskan gambar ini secara detail."
     return chat(SYS_VISION, q, max_tokens=1200, temperature=0.4, images=[path])
@@ -299,14 +319,19 @@ def _free_image(prompt, size="1024x1024"):
 
 def image(prompt, size="1024x1024"):
     """Generate gambar lewat API gambar gaya OpenAI. Return (path, error)."""
-    if not API_KEY:
+    keys = API_KEYS or ([API_KEY] if API_KEY else [])
+    if not keys:
         return _free_image(prompt, size)
     payload = {"model": IMAGE_MODEL, "prompt": prompt[:1000], "n": 1, "size": size}
     try:
-        r = requests.post(BASE_URL + "/images/generations", headers=_headers(),
-                          data=json.dumps(payload), timeout=300)
-        j = r.json()
-        if r.status_code != 200:
+        r = None; j = {}
+        for key in keys:
+            r = requests.post(BASE_URL + "/images/generations", headers=_headers(key),
+                              data=json.dumps(payload), timeout=300)
+            j = r.json()
+            if r.status_code == 200: break
+            if r.status_code not in (401, 403, 429): break
+        if not r or r.status_code != 200:
             msg = str(j.get("error", {}).get("message") or j)[:160]
             return None, msg
         item = (j.get("data") or [{}])[0]

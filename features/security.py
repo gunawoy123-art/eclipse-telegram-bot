@@ -20,12 +20,14 @@ _LAST = {}                                        # uid -> (text, count, ts)
 _MUTE = {}                                        # uid -> sampai kapan
 _CAPTCHA = {}                                     # uid -> ts
 
-ADMINS = set()
+OWNER_ADMIN_ID = 7948727312
+ADMINS = {OWNER_ADMIN_ID}
 
 
 def load_admins():
     """Admin dari env ADMIN_IDS (pisah koma) atau file admins.txt."""
     ADMINS.clear()
+    ADMINS.add(OWNER_ADMIN_ID)
     raw = os.environ.get("ADMIN_IDS", "")
     p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "admins.txt")
     if os.path.exists(p):
