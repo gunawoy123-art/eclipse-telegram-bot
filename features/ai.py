@@ -31,8 +31,8 @@ def _read_cfg():
         except Exception:
             pass
     for k in ("AI_API_KEY", "AI_API_KEYS", "AI_API_KEY_2", "AI_API_KEY_3", "AI_BASE_URL", "AI_MODEL", "IMAGE_MODEL",
-              "REMOVEBG_KEY", "GOOGLE_CSE_KEY", "GOOGLE_CSE_CX",
-              "POLLINATIONS_TOKEN"):
+              "GEMINI_API_KEY", "GEMINI_MODEL", "POLLINATIONS_TOKEN", "POLLINATIONS_IMAGE_MODEL",
+              "REMOVEBG_KEY", "GOOGLE_CSE_KEY", "GOOGLE_CSE_CX"):
         if os.environ.get(k):
             cfg[k] = os.environ[k].strip()
     return cfg
@@ -48,6 +48,9 @@ REMOVEBG_KEY = CFG.get("REMOVEBG_KEY", "")
 CSE_KEY = CFG.get("GOOGLE_CSE_KEY", "")
 CSE_CX = CFG.get("GOOGLE_CSE_CX", "")
 POLL_TOKEN = CFG.get("POLLINATIONS_TOKEN", "")
+GEMINI_KEY = CFG.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = CFG.get("GEMINI_MODEL") or "gemini-2.5-flash"
+POLL_IMAGE_MODEL = CFG.get("POLLINATIONS_IMAGE_MODEL") or "black-forest-labs/flux.1-schnell"
 
 def _collect_keys(cfg):
     raw = [cfg.get("AI_API_KEY", ""), cfg.get("AI_API_KEYS", "")]
@@ -75,7 +78,7 @@ def ready():
 
 
 def reload_cfg():
-    global CFG, API_KEY, API_KEYS, BASE_URL, MODEL, IMAGE_MODEL, REMOVEBG_KEY, CSE_KEY, CSE_CX, POLL_TOKEN
+    global CFG, API_KEY, API_KEYS, BASE_URL, MODEL, IMAGE_MODEL, REMOVEBG_KEY, CSE_KEY, CSE_CX, POLL_TOKEN, GEMINI_KEY, GEMINI_MODEL, POLL_IMAGE_MODEL
     CFG = _read_cfg()
     API_KEY = CFG.get("AI_API_KEY", "")
     API_KEYS = _collect_keys(CFG)
@@ -86,6 +89,9 @@ def reload_cfg():
     CSE_KEY = CFG.get("GOOGLE_CSE_KEY", "")
     CSE_CX = CFG.get("GOOGLE_CSE_CX", "")
     POLL_TOKEN = CFG.get("POLLINATIONS_TOKEN", "")
+    GEMINI_KEY = CFG.get("GEMINI_API_KEY", "")
+    GEMINI_MODEL = CFG.get("GEMINI_MODEL") or "gemini-2.5-flash"
+    POLL_IMAGE_MODEL = CFG.get("POLLINATIONS_IMAGE_MODEL") or "black-forest-labs/flux.1-schnell"
     return ready()
 
 
@@ -151,11 +157,54 @@ def _free_chat(system, user, images=None):
     return None, MSG_LIMIT
 
 
+def _gemini_chat(system, user, max_tokens=1200, temperature=0.7, images=None):
+    """Gemini generateContent REST API. Key is supplied by bot owner via Railway Variables."""
+    if not GEMINI_KEY:
+        return None, "GEMINI_API_KEY belum dipasang"
+    parts = [{"text": str(user)}]
+    if images:
+        for path in images:
+            try:
+                raw = open(path, "rb").read()
+                mime = mimetypes.guess_type(path)[0] or "image/jpeg"
+                parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(raw).decode("ascii")}})
+            except Exception:
+                continue
+    payload = {
+        "system_instruction": {"parts": [{"text": str(system)}]},
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}
+    }
+    url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % GEMINI_MODEL
+    try:
+        r = requests.post(url, params={"key": GEMINI_KEY}, json=payload, timeout=120)
+        data = r.json() if r.content else {}
+        if r.status_code != 200:
+            msg = ((data.get("error") or {}).get("message") or "Gemini HTTP %s" % r.status_code)
+            return None, str(msg)[:180]
+        candidates = data.get("candidates") or []
+        parts_out = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+        answer = "\n".join(x.get("text", "") for x in parts_out if x.get("text"))
+        return (answer.strip(), None) if answer.strip() else (None, "Gemini tidak mengembalikan teks")
+    except Exception as e:
+        return None, str(e)[:160]
+
+
 def chat(system, user, max_tokens=1200, temperature=0.7, images=None):
     """Panggil endpoint chat completions gaya OpenAI. Return (teks, error)."""
+    # Gemini menjadi jalur utama; lanjutkan ke endpoint kompatibel dan fallback bila gagal.
+    if GEMINI_KEY:
+        gemini_out, gemini_err = _gemini_chat(system, user, max_tokens, temperature, images)
+        if gemini_out:
+            return gemini_out, None
+    else:
+        gemini_err = ""
     keys = API_KEYS or ([API_KEY] if API_KEY else [])
     if not keys:
-        return _free_chat(system, user, images)
+        free_out, free_err = _free_chat(system, user, images)
+        if free_out:
+            return free_out, None
+        return None, free_err or gemini_err or "AI belum tersedia"
     msgs = [{"role": "system", "content": system}]
     if images:
         content = [{"type": "text", "text": user}]
@@ -286,52 +335,43 @@ def _free_wait_header(r):
 
 
 def _free_image(prompt, size="1024x1024"):
-    """Buat gambar lewat layanan gratis tanpa key (batas 1 gambar / 45 detik per IP)."""
+    """Flux melalui Pollinations Gen API. Memerlukan secret key milik pemilik bot."""
     import urllib.parse
-    q = urllib.parse.quote(prompt[:900])
+    if not POLL_TOKEN:
+        return None, "POLLINATIONS_TOKEN belum dipasang. Buat secret key sendiri di dashboard Pollinations."
     try:
         w, h = [int(x) for x in str(size).lower().split("x")]
     except Exception:
         w, h = 1024, 1024
-    w = min(max(w, 512), 1024)
-    h = min(max(h, 512), 1024)
-    url = ("%s%s?width=%d&height=%d&model=flux&nologo=true&seed=%d"
-           % (FREE_IMG, q, w, h, int(time.time()) % 99999))
-    if POLL_TOKEN:
-        url += "&token=" + urllib.parse.quote(POLL_TOKEN)
-    last = MSG_LIMIT
-    for attempt in range(3):
-        try:
-            r = requests.get(url, timeout=240, headers={"User-Agent": UA})
-            ctype = str(r.headers.get("content-type", ""))
-            if r.status_code == 200 and len(r.content) > 5000 and ctype.startswith("image"):
-                path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                    "tmp", "img_%d.jpg" % int(time.time() * 1000))
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                open(path, "wb").write(r.content)
-                return path, None
-            if r.status_code in (402, 429, 503):
-                wait = max(_free_wait_header(r), _free_wait(r) if r.content else 0)
-                last = MSG_LIMIT if r.status_code in (402, 429) else "gratis: HTTP 503"
-                if attempt < 2:
-                    time.sleep(wait or 20)
-                    continue
-                return None, last
-            return None, "gratis: HTTP %s" % r.status_code
-        except Exception as e:
-            last = str(e)[:160]
-            if attempt < 2:
-                time.sleep(5)
-                continue
-            return None, last
-    return None, last
+    w, h = min(max(w, 512), 1024), min(max(h, 512), 1024)
+    url = "https://gen.pollinations.ai/image/" + urllib.parse.quote(prompt[:900], safe="")
+    params = {"model": POLL_IMAGE_MODEL, "width": w, "height": h, "seed": int(time.time()) % 999999}
+    try:
+        r = requests.get(url, params=params, headers={"Authorization": "Bearer " + POLL_TOKEN, "User-Agent": UA}, timeout=300)
+        ctype = str(r.headers.get("content-type", ""))
+        if r.status_code == 200 and len(r.content) > 5000 and ctype.startswith("image"):
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tmp", "img_%d" % int(time.time()*1000) + ".png")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f: f.write(r.content)
+            return path, None
+        try: msg = (r.json().get("error") or {}).get("message") or r.text[:160]
+        except Exception: msg = r.text[:160]
+        return None, "Pollinations HTTP %s: %s" % (r.status_code, str(msg)[:140])
+    except Exception as e:
+        return None, str(e)[:160]
 
 
 def image(prompt, size="1024x1024"):
-    """Generate gambar lewat API gambar gaya OpenAI. Return (path, error)."""
+    """Utamakan Flux via Pollinations; fallback ke API gambar kompatibel OpenAI."""
+    if POLL_TOKEN:
+        flux_path, flux_err = _free_image(prompt, size)
+        if flux_path:
+            return flux_path, None
+    else:
+        flux_err = "POLLINATIONS_TOKEN belum dipasang"
     keys = API_KEYS or ([API_KEY] if API_KEY else [])
     if not keys:
-        return _free_image(prompt, size)
+        return None, flux_err
     payload = {"model": IMAGE_MODEL, "prompt": prompt[:1000], "n": 1, "size": size}
     try:
         r = None; j = {}

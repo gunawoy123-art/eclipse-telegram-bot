@@ -6,6 +6,8 @@ import time
 import html
 import hashlib
 import zipfile
+import ast
+import operator
 
 import store
 import security
@@ -180,6 +182,42 @@ def kb_adm():
     ])
 
 
+def _is_owner(uid):
+    # ID tetap sebagai pengaman; username saja mudah berubah/ditiru.
+    return int(uid) == int(getattr(security, "OWNER_ADMIN_ID", 7948727312))
+
+
+def kb_owner():
+    return _kb([
+        [_btn("📢 Broadcast", "o|broadcast")],
+        [_btn("🚪 Leave Group", "o|leave")],
+        [_btn("🚫 Block User", "o|block"), _btn("✅ Unblock User", "o|unblock")],
+        [_btn("🧮 Eval aman", "o|eval")],
+        [_btn("⬅️ Menu", "m|home")],
+    ])
+
+
+def _safe_eval(expr):
+    """Evaluator aritmetika terbatas; tidak menjalankan Python arbitrer."""
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+           ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+           ast.Pow: operator.pow, ast.USub: operator.neg, ast.UAdd: operator.pos}
+    def visit(node):
+        if isinstance(node, ast.Expression): return visit(node.body)
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float): return node.value
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            a, b = visit(node.left), visit(node.right)
+            if isinstance(node.op, ast.Pow) and abs(b) > 8: raise ValueError("Pangkat terlalu besar")
+            return ops[type(node.op)](a, b)
+        if isinstance(node, ast.UnaryOp) and type(node.op) in ops: return ops[type(node.op)](visit(node.operand))
+        raise ValueError("Hanya operasi matematika yang diizinkan")
+    tree = ast.parse(expr, mode="eval")
+    if len(list(ast.walk(tree))) > 40: raise ValueError("Ekspresi terlalu kompleks")
+    result = visit(tree)
+    if isinstance(result, (int, float)) and abs(result) > 10**100: raise ValueError("Hasil terlalu besar")
+    return result
+
+
 def kb_rows(rows):
     """Bangun keyboard inline dari data rows."""
     out = []
@@ -240,12 +278,12 @@ HELP_TEXT = (
 
 
 def _ai_off_text():
-    return ("⚙️ Fitur AI belum aktif.\n\n"
-            "Pemilik bot perlu mengisi API key dulu di file <code>ai_key.txt</code> "
-            "(atau env <code>AI_API_KEY</code>), lalu bot dijalankan ulang.\n\n"
-            "Contoh isi ai_key.txt:\n"
-            "<pre>AI_API_KEY=sk-xxxx\nAI_BASE_URL=https://api.openai.com/v1\n"
-            "AI_MODEL=gpt-4o-mini\nIMAGE_MODEL=gpt-image-1</pre>")
+    return ("⚙️ Layanan AI belum siap.\n\n"
+            "Pemilik bot perlu mengisi variabel Railway berikut:\n"
+            "<pre>GEMINI_API_KEY=key_gemini_milik_sendiri\n"
+            "GEMINI_MODEL=gemini-2.5-flash\n"
+            "POLLINATIONS_TOKEN=secret_key_pollinations</pre>\n"
+            "Chat memakai Gemini; gambar memakai Flux. API key dibuat dari akun pemilik bot.")
 
 
 # ---------------------------------------------------------------- action ----
@@ -318,7 +356,7 @@ def run_action(uid, chat_id, action, extra, mid=None, text=""):
         s = store.stats()
         txt = ("🛡️ <b>Proteksi aktif</b>\n\n"
                "• Anti-spam: ON\n• Anti-flood: ON\n• Rate limit: ON\n"
-               "• Blacklist: %d user\n• Verifikasi user baru: ON\n"
+               "• Blacklist: %d user\n• Verifikasi user baru: OFF\n"
                "• Log aktivitas: ON") % s["banned"]
         tg.say(chat_id, txt, kb=_back())
         return True
@@ -495,6 +533,40 @@ def handle_command(uid, chat_id, mid, text):
         return False        # biarkan handler downloader lama
     if cmd in ("/ban", "/unban", "/premium", "/users", "/log", "/bc"):
         return admin_command(uid, chat_id, mid, cmd, rest_orig, text)
+    if cmd == "/owner":
+        if not _is_owner(uid):
+            tg.say(chat_id, "Khusus owner @%s." % OWNER_USERNAME, reply_to=mid)
+        else:
+            tg.say(chat_id, "👑 <b>ECLIPSE Owner Panel</b>", kb=kb_owner(), reply_to=mid)
+        return True
+    if cmd == "/broadcast":
+        if not _is_owner(uid):
+            tg.say(chat_id, "Khusus owner.", reply_to=mid); return True
+        if not rest_orig:
+            _set_state(uid, "owner_broadcast")
+            tg.say(chat_id, "📢 Kirim teks broadcast. Pesan akan dikirim ke pengguna yang pernah membuka bot.", kb=kb_owner(), reply_to=mid)
+        else:
+            _owner_broadcast(chat_id, rest_orig, mid)
+        return True
+    if cmd == "/blockuser" or cmd == "/unblockuser":
+        if not _is_owner(uid): tg.say(chat_id, "Khusus owner.", reply_to=mid); return True
+        if not rest_orig.isdigit(): tg.say(chat_id, "Format: /%s USER_ID" % cmd[1:], reply_to=mid); return True
+        target=int(rest_orig)
+        (store.ban if cmd == "/blockuser" else store.unban)(target, "owner") if cmd == "/blockuser" else store.unban(target)
+        tg.say(chat_id, "✅ User %s: <code>%d</code>" % ("diblokir" if cmd == "/blockuser" else "dibuka blokirnya", target), reply_to=mid)
+        return True
+    if cmd == "/leavegroup":
+        if not _is_owner(uid): tg.say(chat_id, "Khusus owner.", reply_to=mid); return True
+        if not rest_orig.lstrip("-").isdigit(): tg.say(chat_id, "Format: /leavegroup CHAT_ID", reply_to=mid); return True
+        ok=tg.api("leaveChat", chat_id=int(rest_orig))
+        tg.say(chat_id, "🚪 Perintah leave group %s." % ("berhasil" if ok else "gagal; periksa CHAT_ID dan status bot"), reply_to=mid)
+        return True
+    if cmd == "/eval":
+        if not _is_owner(uid): tg.say(chat_id, "Khusus owner.", reply_to=mid); return True
+        try: result=_safe_eval(rest_orig)
+        except Exception as e: result="Error: %s" % str(e)[:150]
+        tg.say(chat_id, "🧮 <b>Eval aman</b>\n<code>%s</code>" % tg.e(str(result)[:500]), reply_to=mid)
+        return True
     if cmd == "/admin":
         if not security.is_admin(uid):
             if security.claim_admin(uid):
@@ -507,6 +579,22 @@ def handle_command(uid, chat_id, mid, text):
         return True
     return False
 
+
+
+def _owner_broadcast(chat_id, body, reply_to=None):
+    """Broadcast bertahap ke user yang pernah membuka bot; tidak ke grup."""
+    rows = store.all_user_ids(10000)
+    sent = failed = 0
+    for row in rows:
+        target = int(row["uid"])
+        if store.is_banned(target):
+            continue
+        if tg.say(target, "📢 <b>Pesan Owner ECLIPSE</b>\n\n" + tg.e(body)):
+            sent += 1
+        else:
+            failed += 1
+        time.sleep(0.06)
+    tg.say(chat_id, "📢 Broadcast selesai.\nTerkirim: <b>%d</b>\nGagal: <b>%d</b>" % (sent, failed), reply_to=reply_to, kb=kb_owner())
 
 
 def admin_command(uid, chat_id, mid, cmd, rest, text):
@@ -607,6 +695,27 @@ def handle_state(uid, chat_id, mid, st, text):
     act = st["action"]
 
     extra = st.get("extra")
+    if act.startswith("owner_"):
+        if not _is_owner(uid):
+            tg.say(chat_id, "Khusus owner.", reply_to=mid); return True
+        if act == "owner_broadcast":
+            _owner_broadcast(chat_id, text, mid); return True
+        if act in ("owner_block", "owner_unblock"):
+            if not text.strip().lstrip("-").isdigit():
+                tg.say(chat_id, "Masukkan Telegram User ID berupa angka.", kb=kb_owner(), reply_to=mid); return True
+            target=int(text.strip())
+            if act == "owner_block": store.ban(target, "owner")
+            else: store.unban(target)
+            tg.say(chat_id, "✅ User <code>%d</code> %s." % (target, "diblokir" if act == "owner_block" else "dibuka blokirnya"), kb=kb_owner(), reply_to=mid); return True
+        if act == "owner_leave":
+            if not text.strip().lstrip("-").isdigit():
+                tg.say(chat_id, "Masukkan CHAT_ID grup berupa angka negatif.", kb=kb_owner(), reply_to=mid); return True
+            ok=tg.api("leaveChat", chat_id=int(text.strip()))
+            tg.say(chat_id, "🚪 %s." % ("Bot berhasil keluar dari grup" if ok else "Gagal keluar; periksa CHAT_ID"), kb=kb_owner(), reply_to=mid); return True
+        if act == "owner_eval":
+            try: result=_safe_eval(text)
+            except Exception as e: result="Error: %s" % str(e)[:150]
+            tg.say(chat_id, "🧮 <b>Eval aman</b>\n<code>%s</code>" % tg.e(str(result)[:500]), kb=kb_owner(), reply_to=mid); return True
 
     if act == "qr":
         path = tools.qr(text)
@@ -638,6 +747,19 @@ def handle_state(uid, chat_id, mid, st, text):
         return True
     if act == "search":
         return do_search(uid, chat_id, text)
+    if head == "o":
+        if not _is_owner(uid):
+            tg.api("answerCallbackQuery", callback_query_id=cb_id, text="Khusus owner", show_alert="true")
+            return True
+        if act == "broadcast": _set_state(uid, "owner_broadcast"); prompt="📢 Kirim pesan broadcast sekarang."
+        elif act == "leave": _set_state(uid, "owner_leave"); prompt="🚪 Kirim CHAT_ID grup yang ingin ditinggalkan (biasanya diawali -100)."
+        elif act == "block": _set_state(uid, "owner_block"); prompt="🚫 Kirim Telegram User ID yang ingin diblokir."
+        elif act == "unblock": _set_state(uid, "owner_unblock"); prompt="✅ Kirim Telegram User ID yang ingin dibuka blokirnya."
+        elif act == "eval": _set_state(uid, "owner_eval"); prompt="🧮 Eval aman hanya menerima ekspresi matematika, contoh <code>(12+8)*3</code>. Tidak menjalankan kode Python arbitrer."
+        else: return True
+        tg.say(chat_id, prompt, kb=kb_owner())
+        return True
+
     if act == "inetsearch":
         try:
             results = internet.search(text, 5)
@@ -726,13 +848,6 @@ def handle_text(uid, chat_id, mid, text):
 
 def handle_callback(uid, chat_id, mid, data, cb_id):
     """Return True kalau callback ditangani modul ini."""
-    if data.startswith("ver|"):
-        if data == "ver|ok":
-            security.verify(uid)
-            tg.api("answerCallbackQuery", callback_query_id=cb_id, text="✅ Terverifikasi")
-            tg.say(chat_id, "✅ Terverifikasi! Selamat datang.\n\n" + HOME, kb=kb_home(uid))
-        return True
-
     if not data.startswith(("m|", "a|")):
         return False
 
@@ -750,8 +865,8 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         elif sec == "user":
             run_action(uid, chat_id, "profile", None, mid=mid)
         elif sec == "owner":
-            if security.is_admin(uid):
-                _edit_or_send(chat_id, mid, "👑 <b>Owner Panel</b>", kb=kb_adm())
+            if _is_owner(uid):
+                _edit_or_send(chat_id, mid, "👑 <b>ECLIPSE Owner Panel</b>", kb=kb_owner())
             else:
                 _edit_or_send(chat_id, mid, "👑 <b>Informasi Owner</b>\nHubungi @%s untuk bantuan." % OWNER_USERNAME, kb=_back())
         elif sec == "donate":

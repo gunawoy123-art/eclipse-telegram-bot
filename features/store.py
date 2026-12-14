@@ -307,3 +307,8 @@ def stats():
     hist = _exec("SELECT COUNT(*) n FROM history", fetch="one") or {"n": 0}
     return {"users": users["n"], "banned": banned["n"], "active24": act["n"],
             "premium": prem["n"], "history": hist["n"]}
+
+
+def all_user_ids(limit=10000):
+    """ID seluruh user yang pernah berinteraksi, dibatasi untuk broadcast."""
+    return _exec("SELECT uid FROM users ORDER BY joined ASC LIMIT ?", (max(1, min(int(limit), 20000)),), fetch="all")
