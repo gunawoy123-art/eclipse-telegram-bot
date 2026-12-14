@@ -235,3 +235,23 @@ Catatan:
 - Nambah key saat masih aktif = masa aktif ditambah, bukan direset.
 - Captcha berlaku 15 menit, sesi setelah lolos gerbang berlaku 6 jam.
 - Untuk uji cepat: /gate off (alur langsung ke key, tanpa captcha/vplink).
+
+
+PEMBARUAN V5.1
+--------------
+Menu Internet, Game, dan Tools sekarang dipisahkan menjadi kategori mandiri.
+Internet: pencarian Wikipedia Indonesia, kamus Inggris, dan IP publik server.
+Game: lempar dadu Telegram, lempar koin, dan tebak angka 1-20.
+Tools: password, QR, shortlink, kalkulator, konversi teks, pencarian, analisis file.
+
+Admin utama: Telegram ID 7948727312 (status profil: Admin; akses admin tidak
+bergantung pada status Gratis/Premium). Admin tambahan tetap dapat ditambahkan
+melalui ADMIN_IDS atau admins.txt.
+
+AI: mendukung endpoint chat-completions kompatibel OpenAI. Atur AI_API_KEY,
+AI_BASE_URL, dan AI_MODEL sesuai penyedia key milik sendiri. Key cadangan dapat
+ditulis pada AI_API_KEYS (pisahkan koma) atau AI_API_KEY_2, AI_API_KEY_3.
+Key tidak disediakan/dicari dari repositori publik; gunakan key milik sendiri
+dan simpan sebagai Railway Variables atau file lokal yang tidak diunggah ke Git.
+Penyedia yang tidak kompatibel OpenAI atau model/fitur yang tidak didukung endpoint
+tersebut tidak otomatis kompatibel.

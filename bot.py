@@ -34,7 +34,7 @@ for _p in (BASE, os.path.join(BASE, "features")):
 
 import store  # noqa: E402
 import security  # noqa: E402
-from features import menu  # noqa: E402  # pastikan memakai menu V5, bukan menu.py lama di root
+import menu  # noqa: E402
 import tools as ftools  # noqa: E402
 from features.tgapi import tg  # noqa: E402
 
@@ -139,39 +139,11 @@ def send(chat_id, text, kb=None, reply_to=None, markdown=True):
 
 
 def edit(chat_id, message_id, text, kb=None):
-    """Edit pesan teks atau caption media; fallback ke pesan teks baru.
-
-    Menu utama dikirim sebagai video. Telegram menolak editMessageText untuk
-    pesan video, sehingga callback menu harus mencoba editMessageCaption.
-    Caption Telegram maksimal 1024 karakter; halaman yang lebih panjang
-    dipindahkan ke pesan teks baru.
-    """
-    markup = json.dumps(kb, ensure_ascii=False) if kb else None
-    base = {"chat_id": chat_id, "message_id": message_id}
-
-    text_params = dict(base, text=text, parse_mode="HTML",
-                       disable_web_page_preview="true")
-    if markup:
-        text_params["reply_markup"] = markup
-    result = api("editMessageText", **text_params)
-    if result is not None:
-        return result
-
-    if len(text) <= 1024:
-        caption_params = dict(base, caption=text, parse_mode="HTML")
-        if markup:
-            caption_params["reply_markup"] = markup
-        result = api("editMessageCaption", **caption_params)
-        if result is not None:
-            return result
-
-    # Pesan asal bisa berupa media dengan caption terlalu panjang, atau edit
-    # gagal karena pesan sudah tidak bisa diedit. Kirim halaman sebagai teks.
-    result = send(chat_id, text, kb=kb, markdown=True)
-    if result is not None:
-        api("editMessageReplyMarkup", chat_id=chat_id, message_id=message_id,
-            reply_markup=json.dumps({"inline_keyboard": []}))
-    return result
+    p = {"chat_id": chat_id, "message_id": message_id, "text": text,
+         "parse_mode": "HTML", "disable_web_page_preview": "true"}
+    if kb:
+        p["reply_markup"] = json.dumps(kb)
+    return api("editMessageText", **p)
 
 
 def answer_cb(cb_id, text="", alert=False):
@@ -885,6 +857,19 @@ def progress_loop():
 
 # ------------------------------------------------------------- handlers -----
 
+WELCOME = (
+    "👋 <b>Halo!</b> Kirim link video, aku ambil videonya.\n\n"
+    "<b>Bisa dari:</b> YouTube, TikTok, Instagram, Facebook, X/Twitter, "
+    "Threads, Reddit, Vimeo, Dailymotion, Twitch, SoundCloud, Telegram, "
+    "dan ratusan situs lain.\n"
+    "<b>Link file langsung</b> (.mp4/.mkv/.mp3 dari CDN/hosting) juga bisa — "
+    "termasuk yang diproteksi Referer.\n\n"
+    "<b>Perintah:</b>\n"
+    "/mp3 &lt;link&gt; — ambil audio MP3\n"
+    "/help — bantuan\n\n"
+    "Setelah link dikirim, kamu bisa pilih resolusi (144p–4K), MP3 192k, "
+    "subtitle, atau download playlist."
+)
 
 
 def handle_message(msg):
@@ -1093,7 +1078,6 @@ def main():
     tg.esc = esc
     tg.session = session
     tg.set_base(API)
-    log("menu aktif: %s | video: %s | ada=%s" % (getattr(menu, "__file__", "?"), menu.MENU_VIDEO, os.path.isfile(menu.MENU_VIDEO)))
     ftools.cleanup()
     log("fitur aktif | admin=%s | ai=%s" % (
         ",".join(str(x) for x in sorted(security.ADMINS)) or "-",

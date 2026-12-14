@@ -6,6 +6,9 @@
 #
 # Contoh (OpenAI / layanan apa pun yang kompatibel gaya OpenAI):
 # AI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxx
+# Opsional: beberapa key provider yang sama, pisahkan koma (jangan commit key asli)
+# AI_API_KEYS=key_pertama,key_kedua
+# AI_API_KEY_2=key_cadangan
 # AI_BASE_URL=https://api.openai.com/v1
 # AI_MODEL=gpt-4o-mini
 # IMAGE_MODEL=gpt-image-1
