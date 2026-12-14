@@ -4,6 +4,8 @@ import os
 import re
 import time
 import html
+import hashlib
+import zipfile
 
 import store
 import security
@@ -47,6 +49,15 @@ def _kb(rows):
     return {"inline_keyboard": rows}
 
 
+def _edit_or_send(chat_id, message_id, text, kb=None):
+    """Edit pesan teks; jika pesan asal berupa video/media, kirim pesan baru."""
+    if message_id:
+        result = tg.edit(chat_id, message_id, text, kb=kb)
+        if result:
+            return result
+    return tg.say(chat_id, text, kb=kb)
+
+
 def _back(row=None):
     r = list(row or [])
     r.append(_btn("⬅️ Menu", "m|home"))
@@ -78,7 +89,8 @@ def kb_tools():
         [_btn("🔑 Password", "m|tools|pw"), _btn("📱 QR Code", "m|tools|qr")],
         [_btn("🔗 Shortlink", "a|short"), _btn("🧮 Kalkulator", "a|calc")],
         [_btn("🔤 Konversi teks", "m|tools|conv"), _btn("🔎 Cari info", "a|search")],
-        [_btn("📄 Analisis file", "a|fileinfo"), _btn("📥 Info link", "m|dl")],
+        [_btn("📄 Analisis file", "a|fileinfo"), _btn("📦 APK Analyzer", "a|apk")],
+        [_btn("📥 Info link", "m|dl")],
         [_btn("⬅️ Menu", "m|home")],
     ])
 
@@ -197,11 +209,11 @@ MENU_VIDEO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 HOME = (
     "🌘 <b>E C L I P S E — MULTI FUNCTION BOT</b>\n"
     "<i>Lebih dari sekadar bot, Eclipse hadir untukmu!</i>\n\n"
-    "👑 <b>Owner:</b> @%s\n"
-    "⚙️ <b>Version:</b> V5 (V3 Menu)\n"
-    "🟢 <b>Status:</b> Online\n\n"
-    "🛠️ <b>Mode:</b> Multi-function\n\n"
-    "<b>✨ Pilih kategori menu di bawah:</b>"
+    "<blockquote>👑 <b>Owner:</b> @%s</blockquote>\n"
+    "<blockquote>⚙️ <b>Version:</b> V5 (V3 Menu)</blockquote>\n"
+    "<blockquote>🟢 <b>Status:</b> Online</blockquote>\n\n"
+    "<blockquote>🛠️ <b>Mode:</b> Multi-function</blockquote>\n\n"
+    "<blockquote><b>✨ Pilih kategori menu di bawah:</b></blockquote>"
 ) % OWNER_USERNAME
 
 HELP_TEXT = (
@@ -357,12 +369,12 @@ def do_image(uid, chat_id, kind, prompt):
     nid = (note or {}).get("message_id")
     path, err = ai.image(ai.build_prompt(kind, prompt))
     if not path:
-        tg.edit(chat_id, nid, "❌ Gagal membuat gambar: <code>%s</code>" % tg.e(str(err)[:200]),
+        _edit_or_send(chat_id, nid, "❌ Gagal membuat gambar: <code>%s</code>" % tg.e(str(err)[:200]),
                 kb=_back())
         return True
     tg.photo(chat_id, path, caption="🎨 <b>%s</b>\n<i>%s</i>" % (
         kind.capitalize(), tg.e(prompt[:200])))
-    tg.edit(chat_id, nid, "✅ Gambar selesai.", kb=_back())
+    _edit_or_send(chat_id, nid, "✅ Gambar selesai.", kb=_back())
     store.add_history(uid, "image:" + kind, prompt, "[gambar]")
     store.log_event(uid, "image", kind)
     return True
@@ -389,16 +401,16 @@ def do_ai(uid, chat_id, kind, text):
     store.bump(uid, "ai_calls")
     if not out:
         if err == "no_key":
-            tg.edit(chat_id, nid, _ai_off_text(), kb=_back())
+            _edit_or_send(chat_id, nid, _ai_off_text(), kb=_back())
         else:
-            tg.edit(chat_id, nid, "❌ AI gagal menjawab: <code>%s</code>" % tg.e(str(err)[:200]),
+            _edit_or_send(chat_id, nid, "❌ AI gagal menjawab: <code>%s</code>" % tg.e(str(err)[:200]),
                     kb=_back())
         return True
     # potong per bagian agar aman di Telegram
     label = {"tr": "🌐 Terjemahan", "sum": "📝 Ringkasan", "code": "💻 Coding",
              "art": "📰 Artikel", "brain": "💡 Ide", "solve": "🧩 Penyelesaian"}[kind]
     body = _cut(out, tokens * 2)
-    tg.edit(chat_id, nid, "%s\n\n%s" % (label, tg.e(body)), kb=_back())
+    _edit_or_send(chat_id, nid, "%s\n\n%s" % (label, tg.e(body)), kb=_back())
     store.add_history(uid, label, text[:400], body[:800])
     store.log_event(uid, "ai_" + kind, text[:60])
     return True
@@ -421,19 +433,19 @@ def handle_command(uid, chat_id, mid, text):
         tg.say(chat_id, HELP_TEXT, kb=kb_home(uid), reply_to=mid)
         return True
     if cmd == "/tools":
-        tg.say(chat_id, "🛠️ <b>Tools</b>\nPilih alatnya:", kb=kb_tools(), reply_to=mid)
+        tg.say(chat_id, "<blockquote>🛠️ <b>Tools</b></blockquote>\nPilih alatnya:", kb=kb_tools(), reply_to=mid)
         return True
     if cmd == "/internet":
-        tg.say(chat_id, "🌐 <b>Internet</b>\nPilih layanan:", kb=kb_internet(), reply_to=mid)
+        tg.say(chat_id, "<blockquote>🌐 <b>Internet</b></blockquote>\nPilih layanan:", kb=kb_internet(), reply_to=mid)
         return True
     if cmd == "/game":
-        tg.say(chat_id, "🎮 <b>Game</b>\nPilih permainan:", kb=kb_game(), reply_to=mid)
+        tg.say(chat_id, "<blockquote>🎮 <b>Game</b></blockquote>\nPilih permainan:", kb=kb_game(), reply_to=mid)
         return True
     if cmd == "/creative":
-        tg.say(chat_id, "🖼️ <b>Kreatif</b>\nPilih:", kb=kb_creative(), reply_to=mid)
+        tg.say(chat_id, "<blockquote>🖼️ <b>Kreatif</b></blockquote>\nPilih:", kb=kb_creative(), reply_to=mid)
         return True
     if cmd == "/ai":
-        tg.say(chat_id, "🧠 <b>AI Tools</b>\nPilih tugasnya:", kb=kb_ai(), reply_to=mid)
+        tg.say(chat_id, "<blockquote>🧠 <b>AI Tools</b></blockquote>\nPilih tugasnya:", kb=kb_ai(), reply_to=mid)
         return True
     if cmd == "/profile":
         return run_action(uid, chat_id, "profile", None, mid)
@@ -554,7 +566,7 @@ def do_search(uid, chat_id, q):
     nid = (note or {}).get("message_id")
     res, src = tools.search(q, ai.CSE_KEY, ai.CSE_CX)
     if not res:
-        tg.edit(chat_id, nid, "❌ Tidak ada hasil untuk: <i>%s</i>\n<code>%s</code>"
+        _edit_or_send(chat_id, nid, "❌ Tidak ada hasil untuk: <i>%s</i>\n<code>%s</code>"
                 % (tg.e(q[:100]), tg.e(str(src)[:120])), kb=_back())
         return True
     out = ["🔎 <b>Hasil: %s</b>  <i>(%s)</i>\n" % (tg.e(q[:80]), tg.e(src))]
@@ -562,7 +574,7 @@ def do_search(uid, chat_id, q):
         out.append("%d. <a href=\"%s\">%s</a>\n%s\n" % (
             i, html.escape(r["link"], quote=True), tg.e(r["title"][:90]),
             tg.e((r["snippet"] or "")[:180])))
-    tg.edit(chat_id, nid, "\n".join(out)[:3900], kb=_back())
+    _edit_or_send(chat_id, nid, "\n".join(out)[:3900], kb=_back())
     store.log_event(uid, "search", q[:60])
     return True
 
@@ -732,49 +744,49 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         sec = parts[1] if len(parts) > 1 else "home"
         sub = parts[2] if len(parts) > 2 else ""
         if sec == "home":
-            tg.edit(chat_id, mid, HOME, kb=kb_home(uid))
+            _edit_or_send(chat_id, mid, HOME, kb=kb_home(uid))
         elif sec == "homeinfo":
-            tg.edit(chat_id, mid, HOME, kb=kb_home(uid))
+            _edit_or_send(chat_id, mid, HOME, kb=kb_home(uid))
         elif sec == "user":
             run_action(uid, chat_id, "profile", None, mid=mid)
         elif sec == "owner":
             if security.is_admin(uid):
-                tg.edit(chat_id, mid, "👑 <b>Owner Panel</b>", kb=kb_adm())
+                _edit_or_send(chat_id, mid, "👑 <b>Owner Panel</b>", kb=kb_adm())
             else:
-                tg.edit(chat_id, mid, "👑 <b>Informasi Owner</b>\nHubungi @%s untuk bantuan." % OWNER_USERNAME, kb=_back())
+                _edit_or_send(chat_id, mid, "👑 <b>Informasi Owner</b>\nHubungi @%s untuk bantuan." % OWNER_USERNAME, kb=_back())
         elif sec == "donate":
-            tg.edit(chat_id, mid, "☕ Terima kasih atas dukunganmu untuk ECLIPSE!", kb=_back())
+            _edit_or_send(chat_id, mid, "☕ Terima kasih atas dukunganmu untuk ECLIPSE!", kb=_back())
         elif sec == "internet":
-            tg.edit(chat_id, mid, "🌐 <b>Internet</b>\nPilih layanan internet:", kb=kb_internet())
+            _edit_or_send(chat_id, mid, "🌐 <b>Internet</b>\nPilih layanan internet:", kb=kb_internet())
         elif sec == "game":
-            tg.edit(chat_id, mid, "🎮 <b>Game</b>\nPilih permainan:", kb=kb_game())
+            _edit_or_send(chat_id, mid, "<blockquote>🎮 <b>Game</b></blockquote>\nPilih permainan:", kb=kb_game())
         elif sec == "tools":
             if sub == "pw":
-                tg.edit(chat_id, mid, "🔑 <b>Generator password</b>\nPilih panjangnya:",
+                _edit_or_send(chat_id, mid, "🔑 <b>Generator password</b>\nPilih panjangnya:",
                         kb=kb_pw())
             elif sub == "qr":
                 _set_state(uid, "qr")
-                tg.edit(chat_id, mid, ASK["qr"], kb=_back())
+                _edit_or_send(chat_id, mid, ASK["qr"], kb=_back())
             elif sub == "conv":
-                tg.edit(chat_id, mid, "🔤 <b>Konversi teks</b>\nPilih jenis konversinya:",
+                _edit_or_send(chat_id, mid, "🔤 <b>Konversi teks</b>\nPilih jenis konversinya:",
                         kb=kb_conv())
             else:
-                tg.edit(chat_id, mid, "🛠️ <b>Tools</b>\nPilih alatnya:", kb=kb_tools())
+                _edit_or_send(chat_id, mid, "<blockquote>🛠️ <b>Tools</b></blockquote>\nPilih alatnya:", kb=kb_tools())
         elif sec == "ai":
-            tg.edit(chat_id, mid, "🧠 <b>AI Tools</b>\nPilih tugasnya:", kb=kb_ai())
+            _edit_or_send(chat_id, mid, "<blockquote>🧠 <b>AI Tools</b></blockquote>\nPilih tugasnya:", kb=kb_ai())
         elif sec == "creative":
-            tg.edit(chat_id, mid, "🖼️ <b>Kreatif</b>\nPilih jenis gambarnya:", kb=kb_creative())
+            _edit_or_send(chat_id, mid, "🖼️ <b>Kreatif</b>\nPilih jenis gambarnya:", kb=kb_creative())
         elif sec == "prem":
-            tg.edit(chat_id, mid, "👑 <b>Premium</b>", kb=kb_prem())
+            _edit_or_send(chat_id, mid, "👑 <b>Premium</b>", kb=kb_prem())
         elif sec == "sec":
-            tg.edit(chat_id, mid, "🔐 <b>Keamanan</b>", kb=kb_sec(uid))
+            _edit_or_send(chat_id, mid, "🔐 <b>Keamanan</b>", kb=kb_sec(uid))
         elif sec == "adm":
             if not security.is_admin(uid):
-                tg.edit(chat_id, mid, "Khusus admin.", kb=_back())
+                _edit_or_send(chat_id, mid, "Khusus admin.", kb=_back())
             else:
-                tg.edit(chat_id, mid, "🛡️ <b>Panel Admin</b>", kb=kb_adm())
+                _edit_or_send(chat_id, mid, "🛡️ <b>Panel Admin</b>", kb=kb_adm())
         elif sec == "dl":
-            tg.edit(chat_id, mid,
+            _edit_or_send(chat_id, mid,
                     "📥 <b>Downloader</b>\n\nKirim link video (YouTube, TikTok, IG, FB, X, "
                     "atau link file .mp4/.mp3 langsung). Bot akan kasih pilihan resolusi/MP3.",
                     kb=kb_dl())
@@ -836,6 +848,10 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         _set_state(uid, "file")
         tg.say(chat_id, ASK["file"], kb=_back())
         return True
+    if act == "apk":
+        _set_state(uid, "apk")
+        tg.say(chat_id, "📦 <b>APK / File Analyzer</b>\nKirim APK, DEX, SO, SMALI, SH, ZIP, atau file teks untuk pemeriksaan statis.\n\nAnalisis hanya membaca struktur dan metadata; tidak menjalankan file atau melewati lisensi/proteksi.", kb=_back())
+        return True
     if act == "conv":
         _set_state(uid, "conv", val)
         tg.say(chat_id, "🔤 Kirim teksnya untuk <b>%s</b>:" % tg.e(val), kb=_back())
@@ -881,6 +897,42 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
     return True
 
 
+def _static_file_report(path, name):
+    """Analisis statis aman: hash, ukuran, tipe, dan daftar struktur arsip APK/ZIP."""
+    size = os.path.getsize(path)
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    ext = os.path.splitext(name.lower())[1]
+    lines = ["📦 <b>Static File Analysis</b>", "Nama: <code>%s</code>" % tg.e(name[:100]),
+             "Ukuran: %.2f MB" % (size / 1048576.0), "SHA-256: <code>%s</code>" % digest.hexdigest(),
+             "Ekstensi: <code>%s</code>" % tg.e(ext or "tanpa ekstensi")]
+    if ext in (".apk", ".zip", ".jar") or zipfile.is_zipfile(path):
+        try:
+            with zipfile.ZipFile(path) as zf:
+                names = zf.namelist()
+                lines += ["Entri arsip: %d" % len(names),
+                          "AndroidManifest.xml: %s" % ("ada" if "AndroidManifest.xml" in names else "tidak ada"),
+                          "classes.dex: %s" % ("ada" if any(n.startswith("classes") and n.endswith(".dex") for n in names) else "tidak ada"),
+                          "Native libraries: %d" % sum(1 for n in names if n.startswith("lib/") and n.endswith(".so")),
+                          "Contoh isi arsip:"]
+                lines.extend("• <code>%s</code>" % tg.e(n[:120]) for n in names[:25])
+        except Exception as exc:
+            lines.append("Arsip tidak dapat dibaca: %s" % tg.e(str(exc)[:120]))
+    elif ext in (".sh", ".smali", ".txt", ".py", ".js", ".json", ".xml", ".java"):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                sample = fh.read(6000)
+            lines += ["Baris sampel: %d" % len(sample.splitlines()), "Cuplikan:", "<pre>%s</pre>" % tg.e(sample[:1800])]
+        except Exception:
+            lines.append("Konten teks tidak dapat dibaca.")
+    else:
+        lines.append("File biner: konten tidak dieksekusi. Pemeriksaan dibatasi pada metadata dan hash.")
+    lines.append("\nCatatan: ini bukan pemindaian malware dan tidak membuka atau mengubah proteksi/lisensi aplikasi.")
+    return "\n".join(lines)[:3900]
+
+
 # ----------------------------------------------------- dokumen & gambar -----
 def handle_document(uid, chat_id, mid, doc):
     name = doc.get("file_name") or "file"
@@ -894,27 +946,34 @@ def handle_document(uid, chat_id, mid, doc):
     nid = (note or {}).get("message_id")
     path, err = tg.fetch_file(doc.get("file_id"), 20)
     if not path:
-        tg.edit(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
+        _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
+        return True
+    st = STATE.get(uid)
+    analyzer_mode = bool(st and st.get("action") == "apk" and time.time() - st["ts"] <= STATE_TTL)
+    if analyzer_mode:
+        STATE.pop(uid, None)
+        _edit_or_send(chat_id, nid, _static_file_report(path, name), kb=_back())
+        store.log_event(uid, "static_file_analysis", name[:50])
         return True
     rep = tools.file_report(path, name)
     if rep["empty"]:
-        tg.edit(chat_id, nid, "❌ Isi file tidak bisa dibaca (mungkin hasil scan/gambar).",
+        _edit_or_send(chat_id, nid, "❌ Isi file tidak bisa dibaca (mungkin hasil scan/gambar).",
                 kb=_back())
         return True
     body = ("📄 <b>%s</b>\n\nJenis: %s\nUkuran: %.1f KB\nBaris: %d · Kata: %d · Karakter: %d\n\n"
             "<b>Isi (awal):</b>\n<pre>%s</pre>") % (
         tg.e(name[:60]), tg.e(rep["kind"]), rep["size"] / 1024.0,
         rep["lines"], rep["words"], rep["chars"], tg.e(rep["head"][:2400]))
-    tg.edit(chat_id, nid, body[:3900], kb=_back())
+    _edit_or_send(chat_id, nid, body[:3900], kb=_back())
     store.log_event(uid, "file", name[:50])
     if ai.ready():
         note2 = tg.say(chat_id, "📝 Membuat ringkasan AI…")
         nid2 = (note2 or {}).get("message_id")
         out, e2 = ai.summarize(rep["head"] + ("\n...\n" + rep["tail"] if rep["tail"] else ""))
         if out:
-            tg.edit(chat_id, nid2, "📝 <b>Ringkasan</b>\n\n%s" % tg.e(_cut(out, 3500)), kb=_back())
+            _edit_or_send(chat_id, nid2, "📝 <b>Ringkasan</b>\n\n%s" % tg.e(_cut(out, 3500)), kb=_back())
         else:
-            tg.edit(chat_id, nid2, "⚠️ Ringkasan AI gagal: <code>%s</code>" % tg.e(str(e2)[:120]))
+            _edit_or_send(chat_id, nid2, "⚠️ Ringkasan AI gagal: <code>%s</code>" % tg.e(str(e2)[:120]))
     return True
 
 
@@ -939,14 +998,14 @@ def handle_photo(uid, chat_id, mid, photos):
         nid = (note or {}).get("message_id")
         path, err = tg.fetch_file(best, 15)
         if not path:
-            tg.edit(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"))
+            _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"))
             return True
         out, err2 = ai.remove_bg(path)
         if not out:
-            tg.edit(chat_id, nid, "❌ Gagal: <code>%s</code>" % tg.e(str(err2)[:150]), kb=_back())
+            _edit_or_send(chat_id, nid, "❌ Gagal: <code>%s</code>" % tg.e(str(err2)[:150]), kb=_back())
             return True
         tg.document(chat_id, out, "✂️ Background dihapus (PNG transparan)")
-        tg.edit(chat_id, nid, "✅ Selesai.", kb=_back())
+        _edit_or_send(chat_id, nid, "✅ Selesai.", kb=_back())
         return True
 
     if action == "vision" or True:
@@ -959,14 +1018,14 @@ def handle_photo(uid, chat_id, mid, photos):
         nid = (note or {}).get("message_id")
         path, err = tg.fetch_file(best, 15)
         if not path:
-            tg.edit(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"))
+            _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"))
             return True
         out, err2 = ai.vision(path)
         if not out:
-            tg.edit(chat_id, nid, "❌ AI gagal: <code>%s</code>" % tg.e(str(err2)[:150]),
+            _edit_or_send(chat_id, nid, "❌ AI gagal: <code>%s</code>" % tg.e(str(err2)[:150]),
                     kb=_back())
             return True
-        tg.edit(chat_id, nid, "🖼️ <b>Analisis gambar</b>\n\n%s" % tg.e(_cut(out, 3500)),
+        _edit_or_send(chat_id, nid, "🖼️ <b>Analisis gambar</b>\n\n%s" % tg.e(_cut(out, 3500)),
                 kb=_back())
         store.bump(uid, "ai_calls")
         store.log_event(uid, "vision", "")
