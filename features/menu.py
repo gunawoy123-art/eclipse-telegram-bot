@@ -418,6 +418,28 @@ def do_image(uid, chat_id, kind, prompt):
     return True
 
 
+def do_general_chat(uid, chat_id, text):
+    """Chat bebas: pesan teks biasa di chat pribadi diteruskan ke Gemini/AI fallback."""
+    if not ai.ready():
+        tg.say(chat_id, _ai_off_text(), kb=_back())
+        return True
+    note = tg.say(chat_id, "⏳ Gemini sedang menyiapkan jawaban…")
+    nid = (note or {}).get("message_id")
+    system = ("Kamu adalah asisten AI ECLIPSE. Jawab pertanyaan pengguna dengan jelas, "
+              "akurat, ramah, dan dalam bahasa yang digunakan pengguna. Jika tidak tahu, "
+              "katakan dengan jujur. Untuk permintaan berbahaya, arahkan ke alternatif aman.")
+    out, err = ai.chat(system, text, max_tokens=_ai_limits(uid), temperature=0.7)
+    store.bump(uid, "ai_calls")
+    if not out:
+        _edit_or_send(chat_id, nid, "❌ Gemini/AI gagal: <code>%s</code>" % tg.e(str(err or "Tidak ada respons")[:220]), kb=_back())
+        return True
+    body = _cut(out, _ai_limits(uid) * 2)
+    _edit_or_send(chat_id, nid, "🤖 <b>ECLIPSE AI</b>\n\n%s" % tg.e(body), kb=_back())
+    store.add_history(uid, "chat", text[:400], body[:800])
+    store.log_event(uid, "ai_chat", text[:60])
+    return True
+
+
 def do_ai(uid, chat_id, kind, text):
     if not ai.ready():
         tg.say(chat_id, _ai_off_text(), kb=_back())
@@ -839,11 +861,15 @@ def handle_text(uid, chat_id, mid, text):
         STATE.pop(uid, None)
 
     if URL_RE.search(text):
-        return False        # biar handler downloader yang urus
+        return False        # link tetap diteruskan ke handler downloader
 
-    tg.say(chat_id, "Itu bukan link. Kirim link video untuk diunduh, atau pilih menu di bawah 👇",
-           kb=kb_home(uid), reply_to=mid)
-    return True
+    # Chat bebas AI hanya di chat pribadi; grup tidak dibanjiri balasan otomatis.
+    # Perintah yang tidak dikenal tetap memberi petunjuk, bukan dikirim ke Gemini.
+    if text.startswith("/"):
+        tg.say(chat_id, "Perintah tidak dikenal. Ketik /menu untuk melihat fitur.",
+               kb=kb_home(uid), reply_to=mid)
+        return True
+    return do_general_chat(uid, chat_id, text)
 
 
 def handle_callback(uid, chat_id, mid, data, cb_id):
