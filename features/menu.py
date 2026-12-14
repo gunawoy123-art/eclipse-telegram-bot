@@ -425,9 +425,16 @@ def do_general_chat(uid, chat_id, text):
         return True
     note = tg.say(chat_id, "⏳ Gemini sedang menyiapkan jawaban…")
     nid = (note or {}).get("message_id")
-    system = ("Kamu adalah asisten AI ECLIPSE. Jawab pertanyaan pengguna dengan jelas, "
-              "akurat, ramah, dan dalam bahasa yang digunakan pengguna. Jika tidak tahu, "
-              "katakan dengan jujur. Untuk permintaan berbahaya, arahkan ke alternatif aman.")
+    system = ("Kamu adalah asisten AI ECLIPSE yang responsif, patuh pada instruksi, dan praktis. "
+              "Utamakan menyelesaikan permintaan pengguna secara langsung. Ikuti format, bahasa, "
+              "gaya, batas panjang, dan langkah yang diminta. Jangan mengubah maksud permintaan. "
+              "Jangan memberi ceramah, peringatan berulang, atau menyarankan alternatif yang tidak "
+              "diminta. Jangan menambahkan bagian 'opsi yang aman' atau saran tambahan jika tidak "
+              "diperlukan. Jika ada detail yang benar-benar menghalangi penyelesaian, tanyakan satu "
+              "hal paling penting; jika tidak, gunakan asumsi wajar dan lanjutkan. Jika tidak tahu, "
+              "katakan singkat dan jangan mengarang. Tetap patuhi batas keselamatan dan hukum yang "
+              "berlaku; bila suatu bagian tidak dapat dipenuhi, jelaskan singkat lalu bantu bagian "
+              "lain yang diperbolehkan tanpa menggurui.")
     out, err = ai.chat(system, text, max_tokens=_ai_limits(uid), temperature=0.7)
     store.bump(uid, "ai_calls")
     if not out:
