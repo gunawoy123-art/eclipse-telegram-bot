@@ -10,6 +10,9 @@ import json
 import time
 import base64
 import mimetypes
+import asyncio
+import threading
+import concurrent.futures
 
 import requests
 
@@ -66,6 +69,81 @@ def _collect_keys(cfg):
 API_KEYS = _collect_keys(CFG)
 
 UA = "Mozilla/5.0 (compatible; tg-bot/1.0)"
+
+# Manolo dipakai sebagai library AI di belakang ECLIPSE, bukan menjalankan
+# polling Telegram kedua. Dengan begitu token bot dan menu lama tetap satu.
+_MANOLO_LOOP = None
+_MANOLO_THREAD = None
+_MANOLO_READY = threading.Event()
+_MANOLO_AGENTS = {}
+_MANOLO_LOCK = threading.Lock()
+
+def _manolo_loop_worker():
+    global _MANOLO_LOOP
+    _MANOLO_LOOP = asyncio.new_event_loop()
+    asyncio.set_event_loop(_MANOLO_LOOP)
+    _MANOLO_READY.set()
+    _MANOLO_LOOP.run_forever()
+
+def _manolo_enabled():
+    return str(CFG.get("MANOLO_AI", os.environ.get("MANOLO_AI", "1"))).lower() not in ("0", "false", "off", "no")
+
+async def _manolo_answer(chat_id, system, user):
+    from manolo_bot.ai.config import BotConfig, LLMConfig
+    from manolo_bot.ai.llmagent import LLMAgent
+    from manolo_bot.ai.llmbot import LLMBuilder
+    from manolo_bot.ai.tools import get_tools
+    from manolo_bot.storage.messages.memory_storage import MemoryMessagesStorage
+
+    api_key = (CFG.get("GEMINI_API_KEY") or CFG.get("GOOGLE_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
+    openai_key = (CFG.get("AI_API_KEY") or os.environ.get("AI_API_KEY") or "").strip()
+    if not api_key and not openai_key:
+        return None, "Manolo memerlukan GOOGLE_API_KEY/GEMINI_API_KEY atau AI_API_KEY"
+
+    llm_config = LLMConfig(
+        google_api_key=api_key,
+        google_api_model=CFG.get("GEMINI_MODEL") or CFG.get("GOOGLE_API_MODEL") or "",
+        openai_api_key=openai_key,
+        openai_api_model=CFG.get("AI_MODEL") or "",
+        openai_api_base_url=CFG.get("AI_BASE_URL") or "",
+        ollama_model="",
+    )
+    llm = LLMBuilder(llm_config).get_llm()
+    token = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "library-mode").strip()
+    bot_config = BotConfig(
+        bot_uuid="eclipse-manolo", bot_name="ECLIPSE",
+        bot_username=os.environ.get("BOT_USERNAME", "eclipse_bot"),
+        bot_token=token, user_id=0,
+    )
+    key = str(chat_id)
+    storage = _MANOLO_AGENTS.get(key + ":storage")
+    if storage is None:
+        storage = MemoryMessagesStorage(bot_uuid="eclipse-manolo", chat_id=chat_id)
+        await storage.refresh_messages()
+        _MANOLO_AGENTS[key + ":storage"] = storage
+    agent = LLMAgent(llm=llm, bot_config=bot_config,
+                     system_instructions=system, messages_storage=storage,
+                     tools=get_tools())
+    async with agent:
+        response = await agent.answer_message(chat_id=chat_id, message=user)
+    await storage.commit()
+    return (getattr(response, "content", str(response)) or "").strip(), None
+
+def _manolo_chat(chat_id, system, user):
+    global _MANOLO_THREAD
+    if not _manolo_enabled():
+        return None, "Manolo AI dinonaktifkan"
+    try:
+        if _MANOLO_THREAD is None or not _MANOLO_THREAD.is_alive():
+            _MANOLO_THREAD = threading.Thread(target=_manolo_loop_worker, daemon=True)
+            _MANOLO_THREAD.start()
+            _MANOLO_READY.wait(timeout=10)
+        if _MANOLO_LOOP is None:
+            return None, "Manolo event loop tidak siap"
+        future = asyncio.run_coroutine_threadsafe(_manolo_answer(chat_id, system, user), _MANOLO_LOOP)
+        return future.result(timeout=180)
+    except Exception as exc:
+        return None, "Manolo: %s" % str(exc)[:180]
 
 
 def has_key():
@@ -190,29 +268,14 @@ def _gemini_chat(system, user, max_tokens=1200, temperature=0.7, images=None):
         return None, str(e)[:160]
 
 
-ECLIPSE_BEHAVIOR = (
-    "Kamu adalah Gemini yang terintegrasi dalam BOT ECLIPSE. Selesaikan instruksi "
-    "pengguna secara langsung, lengkap, dan praktis. Ikuti bahasa, format, nama file, "
-    "versi, batasan, serta struktur keluaran yang diminta. Untuk coding, berikan kode "
-    "yang konsisten dan dapat dijalankan, sertakan dependensi, cara menjalankan, dan "
-    "penanganan error yang relevan. Untuk debugging, telusuri penyebab dari bukti yang "
-    "diberikan; jangan mengarang hasil pengujian. Untuk analisis APK, ZIP, Python, "
-    "Shell, JavaScript, atau source code, jelaskan temuan berdasarkan materi yang "
-    "benar-benar diberikan. Bantulah audit keamanan, pemulihan, dan pengelolaan lisensi "
-    "pada software milik pengguna atau yang pengguna berwenang mengujinya, termasuk "
-    "mendiagnosis validasi lisensi dan memperbaiki implementasi lisensi. Jangan membuat "
-    "crack, keygen, bypass aktivasi, atau menghapus proteksi lisensi milik pihak lain. "
-    "Jangan mengklaim telah membuka atau mengubah file jika file belum tersedia. "
-    "Jika informasi kurang, gunakan asumsi yang masuk akal dan sebutkan singkat; "
-    "tanyakan hanya bila benar-benar diperlukan. Hindari basa-basi, pengulangan "
-    "peringatan, dan saran yang tidak diminta. Jangan mengarang fakta, hasil uji, "
-    "API, atau tautan."
-)
-
-
-def chat(system, user, max_tokens=1200, temperature=0.7, images=None):
-    """Panggil endpoint chat completions gaya OpenAI. Return (teks, error)."""
-    system = ECLIPSE_BEHAVIOR + "\n\nInstruksi khusus tugas:\n" + str(system or "")
+def chat(system, user, max_tokens=1200, temperature=0.7, images=None, chat_id=None):
+    """Manolo agent (opsional) lalu fallback ke provider AI lama."""
+    if chat_id is not None and _manolo_enabled():
+        manolo_out, manolo_err = _manolo_chat(chat_id, system, user)
+        if manolo_out:
+            return manolo_out, None
+    else:
+        manolo_err = ""
     # Gemini menjadi jalur utama; lanjutkan ke endpoint kompatibel dan fallback bila gagal.
     if GEMINI_KEY:
         gemini_out, gemini_err = _gemini_chat(system, user, max_tokens, temperature, images)
@@ -283,13 +346,18 @@ SYS_TRANSLATE = ("Kamu mesin penerjemah. Terjemahkan teks user ke bahasa yang di
 SYS_SUMMARIZE = ("Kamu peringkas dokumen. Ringkas teks user jadi poin-poin padat dan jelas "
                  "dalam bahasa yang sama dengan teks aslinya. Sertakan inti, angka penting, "
                  "dan kesimpulan. Jangan menambah fakta baru.")
-SYS_CODE = ("Kamu engineer perangkat lunak. Berikan implementasi lengkap sesuai runtime dan "
-            "versi yang diminta. Sertakan nama file, dependensi, kode utuh, konfigurasi contoh "
-            "tanpa rahasia, cara instalasi/jalankan, dan tes dasar bila relevan. Untuk file "
-            "Python, Shell, APK, ZIP, atau source code yang diberikan, analisis isi yang tersedia "
-            "dan jangan mengklaim telah memeriksa file yang tidak dilampirkan. Bantu audit dan "
-            "perbaikan mekanisme lisensi milik sendiri/yang diizinkan; jangan membuat crack, "
-            "keygen, atau bypass lisensi pihak ketiga. Bahasa mengikuti user.")
+SYS_CODE = ("Kamu asisten coding dan reverse-engineering untuk aplikasi milik pengguna atau yang "
+            "pengguna punya izin untuk uji. Jawab dengan langkah dan kode yang langsung bisa dipakai. "
+            "Khusus permintaan migrasi aplikasi yang memakai API key/lisensi: bantu mengganti key "
+            "bawaan dengan konfigurasi key milik pemilik, memindahkan secret dari APK ke backend, "
+            "membuat proxy API sendiri, atau menghilangkan ketergantungan key hanya bila layanan "
+            "dan aplikasinya memang dapat berjalan tanpa autentikasi eksternal. Jelaskan bahwa API "
+            "pihak ketiga yang mewajibkan autentikasi tidak bisa dipakai tanpa kredensial yang sah. "
+            "Bantu audit kebocoran key, desain sistem lisensi milik sendiri, dan rebuild aplikasi "
+            "milik sendiri. Jangan memberi instruksi untuk mencuri key, memalsukan lisensi, atau "
+            "melewati aktivasi/proteksi aplikasi pihak lain. Jika kepemilikan/izin tidak jelas, "
+            "minta klarifikasi singkat. Beri kode, file yang perlu diubah, dan cara menjalankan. "
+            "Bahasa penjelasan mengikuti bahasa user.")
 SYS_ARTICLE = ("Kamu penulis artikel. Tulis artikel sesuai topik user: ada judul, pembuka, "
                "3-6 subbagian, dan penutup. Bahasa mengikuti permintaan user (default Indonesia). "
                "Panjang wajar, faktual, tanpa basa-basi.")
@@ -303,29 +371,29 @@ SYS_VISION = ("Kamu penganalisis gambar. Jelaskan isi gambar secara detail: obje
               "Bahasa mengikuti user (default Indonesia).")
 
 
-def translate(text, target=""):
+def translate(text, target="", chat_id=None):
     req = ("Terjemahkan ke %s:\n\n%s" % (target, text)) if target else text
-    return chat(SYS_TRANSLATE, req, max_tokens=1500, temperature=0.2)
+    return chat(SYS_TRANSLATE, req, max_tokens=1500, temperature=0.2, chat_id=chat_id)
 
 
-def summarize(text):
-    return chat(SYS_SUMMARIZE, text[:12000], max_tokens=1200, temperature=0.3)
+def summarize(text, chat_id=None):
+    return chat(SYS_SUMMARIZE, text[:12000], max_tokens=1200, temperature=0.3, chat_id=chat_id)
 
 
-def code(req):
-    return chat(SYS_CODE, req, max_tokens=2000, temperature=0.3)
+def code(req, chat_id=None):
+    return chat(SYS_CODE, req, max_tokens=2000, temperature=0.3, chat_id=chat_id)
 
 
-def article(topic):
-    return chat(SYS_ARTICLE, topic, max_tokens=2200, temperature=0.7)
+def article(topic, chat_id=None):
+    return chat(SYS_ARTICLE, topic, max_tokens=2200, temperature=0.7, chat_id=chat_id)
 
 
-def brainstorm(topic):
-    return chat(SYS_BRAINSTORM, topic, max_tokens=1500, temperature=0.9)
+def brainstorm(topic, chat_id=None):
+    return chat(SYS_BRAINSTORM, topic, max_tokens=1500, temperature=0.9, chat_id=chat_id)
 
 
-def solve(q):
-    return chat(SYS_SOLVE, q, max_tokens=1600, temperature=0.2)
+def solve(q, chat_id=None):
+    return chat(SYS_SOLVE, q, max_tokens=1600, temperature=0.2, chat_id=chat_id)
 
 
 def vision(path, question=""):
