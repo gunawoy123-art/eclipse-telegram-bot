@@ -1064,6 +1064,11 @@ def main():
         sys.exit(3)
     log("start as @%s | ffmpeg=%s" % (me.get("username"), HAS_FFMPEG))
 
+    # Bot ini memakai long polling (getUpdates), jadi webhook lama harus dilepas.
+    # Jika webhook masih aktif, Telegram menolak getUpdates dan semua tombol tampak mati.
+    if api("deleteWebhook", drop_pending_updates="false") is None:
+        log("[startup] peringatan: deleteWebhook gagal; periksa webhook / konfigurasi Telegram")
+
     # --- fitur baru: data, keamanan, jembatan ke Bot API ---
     store.init()
     security.load_admins()
