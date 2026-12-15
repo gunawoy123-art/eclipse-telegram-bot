@@ -1,6 +1,7 @@
 """
 router.py — arahin pesan user ke tool yang tepat.
 keyword ketat: harus di AWAL pesan, biar chat biasa nggak kena.
+hasil bisa str atau dict {text, file}.
 """
 from features import cheat, build, re
 
@@ -32,7 +33,7 @@ def _match(text: str, prefixes: tuple) -> bool:
     return t.startswith(prefixes)
 
 
-def dispatch(text: str) -> str | None:
+def dispatch(text: str):
     if not text or not text.strip():
         return None
 
@@ -49,6 +50,6 @@ def dispatch(text: str) -> str | None:
         if name == "crack":
             if crack and hasattr(crack, "handle"):
                 return crack.handle(text)
-            return "crack.py belum punya fungsi `handle` — sesuaikan router."
+            return {"text": "crack.py belum punya fungsi `handle` — sesuaikan router."}
 
     return None
