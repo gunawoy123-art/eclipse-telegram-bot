@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Menu Crack / Reverse Engineering. Mandiri: state sendiri, tidak menyentuh STATE menu.py."""
+"""Menu Audit / Reverse Engineering. State terpisah dari menu.py."""
 import os
 import time
 
@@ -58,9 +58,9 @@ def _pop(uid):
 
 
 def menu_text():
-    return ("🔧 <b>Crack / Reverse Engineering</b>\n"
+    return ("🔍 <b>Audit / Reverse Engineering</b>\n"
             "Pilih jenis target. Kirim potongan kode, dump, atau file — "
-            "AI membalas titik lemah, patch, dan cara verifikasi.")
+            "AI merangkum temuan, bukti, perbaikan kode, dan cara pengujian.")
 
 
 def handle_callback(uid, chat_id, mid, data, cb_id=None):
@@ -109,7 +109,7 @@ def _run(uid, chat_id, kind, text):
         tg.edit(chat_id, nid, "❌ Gagal: <code>%s</code>" % tg.e(str(err)[:200]), kb=_kb(_back()))
         return
     body = out if len(out) <= 3600 else out[:3600] + "\n\n…(dipotong, minta lanjutannya)"
-    tg.edit(chat_id, nid, "🔧 <b>Crack / %s</b>\n\n%s" % (kind, tg.e(body)), kb=_kb(_back()))
+    tg.edit(chat_id, nid, "🔍 <b>Audit / %s</b>\n\n%s" % (kind, tg.e(body)), kb=_kb(_back()))
     try:
         store.log_event(uid, "crack_" + kind, text[:60])
     except Exception:
@@ -134,4 +134,4 @@ def _analyze_file(uid, chat_id, path):
         tg.edit(chat_id, nid, "❌ Gagal: <code>%s</code>" % tg.e(str(err)[:200]), kb=_kb(_back()))
         return
     body = out if len(out) <= 3600 else out[:3600] + "\n\n…(dipotong)"
-    tg.edit(chat_id, nid, "🔧 <b>Hasil</b>\n\n%s" % tg.e(body), kb=_kb(_back()))
+    tg.edit(chat_id, nid, "🔍 <b>Hasil audit</b>\n\n%s" % tg.e(body), kb=_kb(_back()))
