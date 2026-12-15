@@ -864,9 +864,11 @@ def handle_text(uid, chat_id, mid, text):
     if text.startswith("/"):
         if handle_command(uid, chat_id, mid, text):
             return True
-        return False        # /mp3, /audio diteruskan ke handler downloader
-        
-        if crack.handle_text(uid, chat_id, mid, text):
+
+        # Perintah downloader diteruskan ke handler lain
+        return False
+
+    if crack.handle_text(uid, chat_id, mid, text):
         return True
 
     st = STATE.get(uid)
