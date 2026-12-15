@@ -860,15 +860,13 @@ def handle_state(uid, chat_id, mid, st, text):
 
 # ------------------------------------------------------------- entry points -
 def handle_text(uid, chat_id, mid, text):
+    if crack.handle_text(uid, chat_id, mid, text):
+        return True
     """Return True kalau sudah ditangani di sini."""
     if text.startswith("/"):
         if handle_command(uid, chat_id, mid, text):
             return True
-            
-        return False        # /mp3, /audio diteruskan ke handler downloader
-
-    if crack.handle_text(uid, chat_id, mid, text):
-        return True
+        return False        # /mp3, /audio diteruskan ke handler downloader        # /mp3, /audio diteruskan ke handler downloader
 
     st = STATE.get(uid)
     if st and time.time() - st["ts"] <= STATE_TTL:
