@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Menu, perintah, dan routing fitur bot."""
-import crack
+from features import crack
 import os
 import re
 import time
@@ -889,9 +889,25 @@ def handle_text(uid, chat_id, mid, text):
 
 
 def handle_callback(uid, chat_id, mid, data, cb_id):
-    if crack.handle_callback(uid, chat_id, mid, data, cb_id):
-        return True
     """Return True kalau callback ditangani modul ini."""
+    # Route modul Crack secara eksplisit dan pastikan callback Telegram dijawab
+    # meskipun handler mengalami exception, agar tombol tidak terus loading.
+    if data.startswith("a|crk"):
+        try:
+            if crack.handle_callback(uid, chat_id, mid, data, cb_id):
+                return True
+        except Exception as exc:
+            try:
+                tg.api("answerCallbackQuery", callback_query_id=cb_id,
+                       text="Menu Crack gagal dibuka. Coba lagi.", show_alert="true")
+            except Exception:
+                pass
+            try:
+                tg.say(chat_id, "❌ Menu Crack mengalami error: <code>%s</code>" %
+                       tg.e(str(exc)[:180]), kb=_back())
+            except Exception:
+                pass
+            return True
     if not data.startswith(("m|", "a|")):
         return False
 
