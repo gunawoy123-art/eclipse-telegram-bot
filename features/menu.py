@@ -889,11 +889,11 @@ def handle_text(uid, chat_id, mid, text):
 
 
 def handle_callback(uid, chat_id, mid, data, cb_id):
+    if crack.handle_callback(uid, chat_id, mid, data, cb_id):
+        return True
     """Return True kalau callback ditangani modul ini."""
     if not data.startswith(("m|", "a|")):
         return False
-        if crack.handle_callback(uid, chat_id, mid, data, cb_id):
-        return True
 
     parts = data.split("|")
     head = parts[0]
