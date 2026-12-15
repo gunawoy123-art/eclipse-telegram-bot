@@ -482,34 +482,7 @@ def _free_wait_header(r):
         return 0
 
 
-
-
-# ------------------------------------------------------------- gambar -------
-STYLE = {
-    "imagine": "high quality digital art, detailed, cinematic lighting, 4k",
-    "logo": "minimalist professional logo design, vector style, clean background, centered, no text artifacts",
-    "anime": "anime style illustration, vibrant colors, detailed lineart, high quality",
-    "poster": "modern poster design, bold typography composition, strong visual hierarchy, print ready",
-    "thumbnail": "youtube thumbnail style, bold colors, high contrast, eye catching, clean composition",
-}
-
-
-def build_prompt(kind, text):
-    extra = STYLE.get(kind, STYLE["imagine"])
-    return "%s, %s" % (text.strip(), extra)
-
-
-def _free_wait_header(r):
-    """Waktu tunggu dari header retry-after (detik, maks 60)."""
-    try:
-        v = int(str(r.headers.get("retry-after", "0")).strip())
-        return max(0, min(v + 2, 60))
-    except Exception:
-        return 0
-
-
 def _free_image(prompt, size="1024x1024"):
-    """Flux melalui Pollinations Gen API. Memerlukan secret key milik pemilik bot."""
     import urllib.parse
     if not POLL_TOKEN:
         return None, "POLLINATIONS_TOKEN belum dipasang. Buat secret key sendiri di dashboard Pollinations."
@@ -524,19 +497,21 @@ def _free_image(prompt, size="1024x1024"):
         r = requests.get(url, params=params, headers={"Authorization": "Bearer " + POLL_TOKEN, "User-Agent": UA}, timeout=300)
         ctype = str(r.headers.get("content-type", ""))
         if r.status_code == 200 and len(r.content) > 5000 and ctype.startswith("image"):
-            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tmp", "img_%d" % int(time.time()*1000) + ".png")
+            path = os.path.join(BASE, "tmp", "img_%d" % int(time.time() * 1000) + ".png")
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as f: f.write(r.content)
+            with open(path, "wb") as f:
+                f.write(r.content)
             return path, None
-        try: msg = (r.json().get("error") or {}).get("message") or r.text[:160]
-        except Exception: msg = r.text[:160]
+        try:
+            msg = (r.json().get("error") or {}).get("message") or r.text[:160]
+        except Exception:
+            msg = r.text[:160]
         return None, "Pollinations HTTP %s: %s" % (r.status_code, str(msg)[:140])
     except Exception as e:
         return None, str(e)[:160]
 
 
 def image(prompt, size="1024x1024"):
-    """Utamakan Flux via Pollinations; fallback ke API gambar kompatibel OpenAI."""
     if POLL_TOKEN:
         flux_path, flux_err = _free_image(prompt, size)
         if flux_path:
@@ -548,19 +523,21 @@ def image(prompt, size="1024x1024"):
         return None, flux_err
     payload = {"model": IMAGE_MODEL, "prompt": prompt[:1000], "n": 1, "size": size}
     try:
-        r = None; j = {}
+        r = None
+        j = {}
         for key in keys:
             r = requests.post(BASE_URL + "/images/generations", headers=_headers(key),
                               data=json.dumps(payload), timeout=300)
             j = r.json()
-            if r.status_code == 200: break
-            if r.status_code not in (401, 403, 429): break
+            if r.status_code == 200:
+                break
+            if r.status_code not in (401, 403, 429):
+                break
         if not r or r.status_code != 200:
             msg = str(j.get("error", {}).get("message") or j)[:160]
             return None, msg
         item = (j.get("data") or [{}])[0]
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "tmp", "img_%d.png" % int(time.time() * 1000))
+        path = os.path.join(BASE, "tmp", "img_%d.png" % int(time.time() * 1000))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if item.get("b64_json"):
             open(path, "wb").write(base64.b64decode(item["b64_json"]))
@@ -575,7 +552,6 @@ def image(prompt, size="1024x1024"):
 
 
 def remove_bg(src):
-    """Hapus background via remove.bg (butuh key). Return (path, error)."""
     if not REMOVEBG_KEY:
         return None, "no_key"
     try:
@@ -586,8 +562,7 @@ def remove_bg(src):
                               headers={"X-Api-Key": REMOVEBG_KEY}, timeout=120)
         if r.status_code != 200:
             return None, "remove.bg: %s" % r.text[:120]
-        out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "tmp", "nobg_%d.png" % int(time.time() * 1000))
+        out = os.path.join(BASE, "tmp", "nobg_%d.png" % int(time.time() * 1000))
         open(out, "wb").write(r.content)
         return out, None
     except Exception as e:
