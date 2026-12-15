@@ -142,6 +142,24 @@ def edit(chat_id, message_id, text, kb=None):
     return api("editMessageText", **p)
 
 
+def send_doc(chat_id, path, caption="", reply_to=None):
+    """Kirim file sebagai dokumen (dipakai router: build, cheat trainer, dll)."""
+    if not path or not os.path.isfile(path):
+        return None
+    d = {"chat_id": chat_id, "caption": (caption or "")[:900]}
+    if reply_to:
+        d["reply_to_message_id"] = reply_to
+        d["allow_sending_without_reply"] = "true"
+    try:
+        with open(path, "rb") as fh:
+            return session.post("%s/sendDocument" % API, data=d, timeout=120,
+                                files={"document": (os.path.basename(path), fh,
+                                                    "application/octet-stream")})
+    except Exception as e:
+        log("[send_doc] %s" % str(e)[:200])
+        return None
+
+
 def answer_cb(cb_id, text="", alert=False):
     api("answerCallbackQuery", callback_query_id=cb_id, text=text[:190],
         show_alert="true" if alert else "false")
@@ -900,7 +918,16 @@ def handle_message(msg):
         routed = None
         log("[router] %s" % traceback.format_exc()[:300])
     if routed:
-        send(chat_id, routed, reply_to=mid)
+        if isinstance(routed, dict):
+            send(chat_id, routed.get("text") or "selesai.", reply_to=mid)
+            fp = routed.get("file")
+            if fp:
+                try:
+                    send_doc(chat_id, fp, os.path.basename(fp), reply_to=mid)
+                except Exception:
+                    log("[send_doc] %s" % traceback.format_exc()[:200])
+        else:
+            send(chat_id, routed, reply_to=mid)
         return
 
     # --- command menu (/start, /menu, /help, dll) ---
