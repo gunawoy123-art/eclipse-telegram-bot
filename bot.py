@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+#!/usr/bin/env python3# -*- coding: utf-8 -*-
 """
 Telegram media downloader bot (yt-dlp) + ECLIPSE tool router
 - support ratusan situs (YouTube, TikTok, IG, FB, X, Threads, dll)
@@ -593,4 +592,3 @@ def _direct_get(url, range_from=0):
         try:
             r = session.get(url, headers=h, stream=True, timeout=(20, 90),
                             cookies=cookies_for(url) or None)
-  
