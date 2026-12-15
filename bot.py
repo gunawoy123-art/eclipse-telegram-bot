@@ -1,10 +1,7 @@
-#!/usr/bin/env python3# -*- coding: utf-8 -*-
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
 Telegram media downloader bot (yt-dlp) + ECLIPSE tool router
-- support ratusan situs (YouTube, TikTok, IG, FB, X, Threads, dll)
-- pilih resolusi, MP3 192k, subtitle, playlist
-- antrean + worker terbatas, aman untuk RAM kecil
-- router: cheat / build / re / crack
 """
 import os
 import re
@@ -592,3 +589,525 @@ def _direct_get(url, range_from=0):
         try:
             r = session.get(url, headers=h, stream=True, timeout=(20, 90),
                             cookies=cookies_for(url) or None)
+        except Exception as e:
+            last = e
+            continue
+        if r.status_code in (200, 206):
+            return r
+        r.close()
+        last = "HTTP %s" % r.status_code
+    raise RuntimeError("server file menolak (%s)" % (str(last)[:80] if last else "?"))
+
+
+def _to_mp3(src, jobdir):
+    if not HAS_FFMPEG or os.path.splitext(src)[1].lower() == ".mp3":
+        return src, os.path.getsize(src)
+    out = os.path.splitext(src)[0] + ".mp3"
+    cmd = [FFMPEG, "-y", "-loglevel", "error", "-i", src, "-vn",
+           "-c:a", "libmp3lame", "-b:a", "192k", out]
+    if subprocess.run(cmd, timeout=1800).returncode != 0 or not os.path.exists(out):
+        raise RuntimeError("konversi ke MP3 gagal")
+    try:
+        os.remove(src)
+    except OSError:
+        pass
+    return out, os.path.getsize(out)
+
+
+def direct_download(job, mode):
+    url = job["url"]
+    jobdir = os.path.join(DL_DIR, job["id"])
+    os.makedirs(jobdir, exist_ok=True)
+    meta = job.get("info") or {}
+    dst = os.path.join(jobdir, meta.get("_filename") or name_from_url(url))
+    total = int(meta.get("filesize") or 0)
+    got = 0
+    job["stage"] = "downloading"
+    job["got"] = 0
+
+    with open(dst, "wb") as f:
+        for attempt in range(4):
+            if total and got >= total:
+                break
+            try:
+                r = _direct_get(url, got)
+            except Exception as e:
+                if attempt >= 2:
+                    raise
+                log("[direct] ulang %d: %s" % (attempt + 1, str(e)[:120]))
+                time.sleep(2 + attempt * 3)
+                continue
+            try:
+                for chunk in r.iter_content(64 * 1024):
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    got += len(chunk)
+                    job["got"] = got
+                    job["pct"] = (got * 100.0 / total) if total else 0.0
+            except Exception as e:
+                log("[direct] putus: %s" % str(e)[:120])
+                time.sleep(2)
+            finally:
+                try:
+                    r.close()
+                except Exception:
+                    pass
+            if not total or got >= total:
+                break
+
+    size = os.path.getsize(dst)
+    if size == 0:
+        raise RuntimeError("file kosong / tidak ada isi")
+    if total and size + 4096 < total:
+        raise RuntimeError("unduhan tidak lengkap (%s / %s)" % (human(size), human(total)))
+    if mode == "audio":
+        job["stage"] = "processing"
+        return _to_mp3(dst, jobdir)
+    return dst, size
+
+
+def worker():
+    while True:
+        jid, mode, height, playlist_all = Q.get()
+        mode = MODE_ALIAS.get(mode, mode)
+        job = JOBS.get(jid)
+        if not job:
+            Q.task_done()
+            continue
+        jobdir = os.path.join(DL_DIR, jid)
+        job["stage"] = "downloading"
+        job["pct"] = 0.0
+        try:
+            if (job.get("info") or {}).get("_direct"):
+                job["title"] = job.get("title") or job["info"].get("title") or "media"
+                path, size = direct_download(job, mode)
+            else:
+                opts = build_dl_opts(job, mode, height, playlist_all)
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(job["url"], download=True)
+                job["title"] = (info or {}).get("title") or job.get("title") or "file"
+                found = newest_file(jobdir, mode)
+                if not found:
+                    raise RuntimeError("file hasil unduhan tidak ditemukan")
+                path, size = found
+            if mode == "sub":
+                path = try_embed_subs(job, path)
+                try:
+                    size = os.path.getsize(path)
+                except OSError:
+                    pass
+            if size > MAX_UPLOAD:
+                txt = ("⚠️ <b>%s</b>\nUkurannya %s — di atas limit kirim bot (50MB).\n\n"
+                       "Coba: pilih resolusi lebih kecil, atau ambil MP3-nya." %
+                       (esc(job["title"][:120]), human(size)))
+                edit(job["chat_id"], job["message_id"], txt,
+                     {"inline_keyboard": [[{"text": "🎵 Ambil MP3",
+                                            "callback_data": "d|%s|a|0" % jid}]]})
+            else:
+                ok = upload(job, path, size, mode)
+                if not ok:
+                    job["stage"] = "error"
+                    edit(job["chat_id"], job["message_id"],
+                         "❌ Gagal mengirim file. Coba lagi sebentar, atau pilih format lain.")
+                else:
+                    job["stage"] = "done"
+                    try:
+                        edit(job["chat_id"], job["message_id"],
+                             "✅ <b>%s</b>\n📦 %s — terkirim." %
+                             (esc(job["title"][:120]), human(size)))
+                    except Exception:
+                        pass
+        except Exception as e:
+            msg = str(e)
+            log("[job %s] error: %s" % (jid, msg[:300]))
+            short = re.sub(r"\s+", " ", msg)[:180]
+            m = re.search(r"(Video unavailable|Private video|HTTP Error 4\d\d|"
+                          r"Unsupported URL|Sign in to confirm|not available)", msg, re.I)
+            friendly = ("❌ Gagal: %s" % esc(m.group(1)) if m else
+                        "❌ Gagal mengunduh.\n<code>%s</code>" % esc(short))
+            edit(job["chat_id"], job["message_id"], friendly)
+        finally:
+            with LOCK:
+                ACTIVE_PER_USER[job["chat_id"]] = max(0, ACTIVE_PER_USER.get(job["chat_id"], 1) - 1)
+            _cleanup(jobdir, jid)
+            Q.task_done()
+
+
+def upload(job, path, size, mode):
+    chat_id = job["chat_id"]
+    cap = (job["title"] or os.path.basename(path))[:900]
+    fname = os.path.basename(path)
+    ext = os.path.splitext(path)[1].lower()
+    send_action(chat_id, "upload_video" if mode != "audio" else "upload_audio")
+
+    def post(method, field, mime, extra=None):
+        d = {"chat_id": chat_id, "caption": cap, "supports_streaming": "true"}
+        if extra:
+            d.update(extra)
+        with open(path, "rb") as fh:
+            return session.post("%s/%s" % (API, method), timeout=1800, data=d,
+                                files={field: (fname, fh, mime)})
+
+    if mode == "audio":
+        mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/opus",
+                ".ogg": "audio/ogg", ".webm": "audio/webm",
+                ".aac": "audio/aac", ".wav": "audio/wav"}.get(ext, "audio/mpeg")
+    else:
+        mime = {"mp4": "video/mp4", "m4v": "video/mp4", "mkv": "video/x-matroska",
+                "webm": "video/webm", "mov": "video/quicktime",
+                "ts": "video/mp2t", "flv": "video/x-flv"}.get(
+                    ext.lstrip("."), "video/mp4")
+
+    tries = []
+    if mode == "audio":
+        tries.append(("sendAudio", "audio", mime,
+                      {"title": cap[:60], "performer": "ECLIPSE"}))
+    else:
+        tries.append(("sendVideo", "video", mime, None))
+    tries.append(("sendDocument", "document", "application/octet-stream", None))
+
+    last_desc = ""
+    for method, field, mt, extra in tries:
+        try:
+            r = post(method, field, mt, extra)
+            j = {}
+            try:
+                j = r.json()
+            except Exception:
+                pass
+            if j.get("ok"):
+                return True
+            last_desc = str(j.get("description", ""))[:200]
+            log("[upload] %s gagal: %s" % (method, last_desc))
+            if "too large" in last_desc.lower():
+                edit(chat_id, job["message_id"],
+                     "⚠️ File %s terlalu besar buat dikirim bot (limit 50MB). "
+                     "Pilih resolusi lebih kecil atau MP3." % human(size))
+                return False
+        except Exception as e:
+            last_desc = str(e)[:200]
+            log("[upload] %s exc: %s" % (method, last_desc))
+    log("[upload] semua cara gagal: %s" % last_desc)
+    return False
+
+
+def send_action(chat_id, action):
+    try:
+        session.post("%s/sendChatAction" % API,
+                     data={"chat_id": chat_id, "action": action}, timeout=15)
+    except Exception:
+        pass
+
+
+def _cleanup(jobdir, jid):
+    try:
+        shutil.rmtree(jobdir, ignore_errors=True)
+    except Exception:
+        pass
+    JOBS.pop(jid, None)
+    PENDING.pop(jid, None)
+
+# ------------------------------------------------------------- progress -----
+
+def progress_loop():
+    while True:
+        time.sleep(9)
+        now = time.time()
+        for job in list(JOBS.values()):
+            try:
+                if job["stage"] not in ("downloading", "processing"):
+                    continue
+                if now - job.get("last_edit", 0) < 8:
+                    continue
+                pct = job.get("pct", 0.0)
+                if job["stage"] == "processing":
+                    txt = "⚙️ <b>%s</b>\nMenggabung / convert audio…" % esc(job.get("title") or "…")
+                else:
+                    tail = ""
+                    if job.get("got") and not job.get("pct"):
+                        tail = " · %s terunduh" % human(job["got"])
+                    txt = "⬇️ <b>%s</b>\n<code>%s</code>%s" % (
+                        esc((job.get("title") or "mengunduh…")[:80]), bar(pct), tail)
+                job["last_edit"] = now
+                edit(job["chat_id"], job["message_id"], txt)
+            except Exception:
+                pass
+
+# ------------------------------------------------------------- handlers -----
+
+WELCOME = (
+    "👋 <b>Halo!</b> Kirim link video, aku ambil videonya.\n\n"
+    "<b>Perintah tool:</b>\n"
+    "• <code>bikin bot &lt;nama&gt;</code> — scaffold telegram bot\n"
+    "• <code>bikin website &lt;nama&gt;</code> — scaffold html\n"
+    "• <code>bikin flask &lt;nama&gt;</code> — scaffold flask app\n"
+    "• <code>re disasm &lt;file&gt;</code> — objdump\n"
+    "• <code>re strings &lt;file&gt;</code> — strings\n"
+    "• <code>cheat scan &lt;file&gt; &lt;pattern&gt;</code> — pattern scan\n"
+    "• <code>cheat trainer &lt;file&gt; &lt;pattern&gt; &lt;offset_hex&gt;</code>\n"
+    "• <code>crack &lt;file&gt;</code> — analisa lisensi\n\n"
+    "<b>Media:</b>\n"
+    "/mp3 &lt;link&gt; — ambil audio MP3\n"
+    "/help — bantuan"
+)
+
+
+def handle_message(msg):
+    chat = msg.get("chat") or {}
+    chat_id = chat.get("id")
+    if not chat_id:
+        return
+    frm = msg.get("from") or {}
+    uid = frm.get("id") or chat_id
+    mid = msg.get("message_id")
+    text = (msg.get("text") or msg.get("caption") or "").strip()
+
+    if store.is_banned(uid):
+        return
+
+    store.touch_user(uid, frm.get("username") or "", frm.get("first_name") or "")
+
+    ok, why = security.check(uid, text)
+    if not ok:
+        if why == "mute":
+            left = security.mute_left(uid)
+            if left:
+                send(chat_id, "⏳ Sabar ya, %d detik lagi." % left)
+        else:
+            send(chat_id, "⚠️ Terlalu banyak pesan sekaligus. Tunggu sebentar ya.")
+        return
+
+    if msg.get("document"):
+        try:
+            menu.handle_document(uid, chat_id, mid, msg["document"])
+        except Exception:
+            log("[doc] %s" % traceback.format_exc()[:300])
+        return
+    if msg.get("photo"):
+        try:
+            menu.handle_photo(uid, chat_id, mid, msg["photo"])
+        except Exception:
+            log("[photo] %s" % traceback.format_exc()[:300])
+        return
+    if not text:
+        return
+
+    # --- ECLIPSE tool router dulu ---
+    try:
+        routed = route_dispatch(text)
+    except Exception:
+        routed = None
+        log("[router] %s" % traceback.format_exc()[:300])
+    if routed:
+        send(chat_id, routed, reply_to=mid)
+        return
+
+    # --- command menu (/start, /menu, /help, dll) ---
+    try:
+        if menu.handle_text(uid, chat_id, mid, text):
+            return
+    except Exception:
+        log("[menu] %s" % traceback.format_exc()[:400])
+
+    low = text.lower()
+    audio_first = low.startswith("/mp3") or low.startswith("/audio")
+    m = URL_RE.search(text)
+    if not m:
+        send(chat_id, "Kirim link video ya, atau buka /menu untuk fitur lain.", reply_to=mid)
+        return
+
+    url = m.group(0).rstrip(").,]")
+
+    with LOCK:
+        pend = sum(1 for j in PENDING.values() if j["chat_id"] == chat_id)
+        if pend >= MAX_PENDING_PER_USER:
+            send(chat_id, "⏳ Antreanmu sudah penuh. Tunggu yang lain selesai dulu ya.", reply_to=mid)
+            return
+
+    note = send(chat_id, "🔍 Cek link dulu…", reply_to=mid)
+    if not note:
+        return
+    note_id = note.get("message_id")
+    store.bump(uid, "downloads")
+    job = new_job(url, chat_id, uid, note_id)
+    PENDING[job["id"]] = job
+
+    def run_probe():
+        try:
+            info = probe(url)
+            job["info"] = info
+            job["title"] = info.get("title") or ""
+            if audio_first:
+                PENDING.pop(job["id"], None)
+                if ACTIVE_PER_USER.get(chat_id, 0) >= 1:
+                    edit(chat_id, note_id, "⏳ Antrean: <b>%s</b> (MP3)" % esc(job["title"][:90]))
+                else:
+                    ACTIVE_PER_USER[chat_id] = ACTIVE_PER_USER.get(chat_id, 0) + 1
+                    edit(chat_id, note_id, "⬇️ <b>%s</b>\nMengunduh MP3…" % esc(job["title"][:90]))
+                Q.put((job["id"], "audio", 0, False))
+                return
+            edit(chat_id, note_id, info_text(job), menu_keyboard(job))
+        except Exception as e:
+            PENDING.pop(job["id"], None)
+            JOBS.pop(job["id"], None)
+            log("[probe] %s" % str(e)[:200])
+            msg2 = re.sub(r"\s+", " ", str(e))[:160]
+            edit(chat_id, note_id, "❌ Link tidak bisa dibaca.\n<code>%s</code>" % esc(msg2))
+
+    threading.Thread(target=run_probe, daemon=True).start()
+
+
+def handle_callback(cb):
+    data = cb.get("data") or ""
+    cb_id = cb.get("id")
+    msg = cb.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    mid = msg.get("message_id")
+    uid = (cb.get("from") or {}).get("id")
+    if uid and chat_id:
+        try:
+            if menu.handle_callback(uid, chat_id, mid, data, cb_id):
+                return
+        except Exception:
+            log("[cb] %s" % traceback.format_exc()[:300])
+    if not data.startswith("d|"):
+        answer_cb(cb_id)
+        return
+    parts = data.split("|")
+    if len(parts) < 4:
+        answer_cb(cb_id)
+        return
+    jid, mode, val = parts[1], parts[2], parts[3]
+    playlist_all = len(parts) > 4 and parts[4] == "all"
+    job = JOBS.get(jid) or PENDING.get(jid)
+    if not job:
+        answer_cb(cb_id, "Sesi ini sudah kedaluwarsa — kirim link-nya lagi ya.", alert=True)
+        return
+
+    height = 0
+    if mode == "v" and val not in ("best", ""):
+        try:
+            height = int(val)
+        except Exception:
+            height = 0
+
+    with LOCK:
+        if ACTIVE_PER_USER.get(chat_id, 0) >= 2:
+            answer_cb(cb_id, "Masih ada unduhan jalan. Tunggu sebentar ya.", alert=True)
+            return
+        ACTIVE_PER_USER[chat_id] = ACTIVE_PER_USER.get(chat_id, 0) + 1
+        PENDING.pop(jid, None)
+
+    answer_cb(cb_id, "Oke, mulai…")
+    label = "MP3 192k" if mode == "a" else (
+        ("%dp" % height) if height else ("Video" if mode == "v" else "Video + subtitle"))
+    note = ("⏳ <b>%s</b>\nAntrean: %s" % (esc((job.get("title") or "video")[:90]), label))
+    if playlist_all:
+        note += " · playlist (maks 10)"
+    edit(chat_id, mid, note)
+    try:
+        Q.put((jid, mode, height, playlist_all), timeout=5)
+    except Exception:
+        with LOCK:
+            ACTIVE_PER_USER[chat_id] = max(0, ACTIVE_PER_USER.get(chat_id, 1) - 1)
+        edit(chat_id, mid, "❌ Antrean server penuh. Coba lagi sebentar.")
+
+# ---------------------------------------------------------------- main ------
+
+def load_offset():
+    p = os.path.join(BASE, "offset.txt")
+    try:
+        return int(open(p).read().strip())
+    except Exception:
+        return 0
+
+
+def save_offset(v):
+    try:
+        with open(os.path.join(BASE, "offset.txt"), "w") as f:
+            f.write(str(v))
+    except Exception:
+        pass
+
+
+def cleanup_old_dirs():
+    try:
+        cutoff = time.time() - 3600
+        for d in os.listdir(DL_DIR):
+            p = os.path.join(DL_DIR, d)
+            if os.path.isdir(p) and os.path.getmtime(p) < cutoff:
+                shutil.rmtree(p, ignore_errors=True)
+    except Exception:
+        pass
+
+
+def main():
+    if not TOKEN:
+        log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
+        sys.exit(2)
+    log("boot | ffmpeg=%s | yt-dlp=%s" % (FFMPEG or "TIDAK ADA", yt_dlp.version.__version__))
+    me = api("getMe")
+    if not me:
+        log("FATAL: token tidak valid / tidak bisa konek ke Telegram")
+        sys.exit(3)
+    log("start as @%s | ffmpeg=%s" % (me.get("username"), HAS_FFMPEG))
+
+    if api("deleteWebhook", drop_pending_updates="false") is None:
+        log("[startup] peringatan: deleteWebhook gagal; periksa webhook / konfigurasi Telegram")
+
+    store.init()
+    security.load_admins()
+    tg.api = api
+    tg.send = send
+    tg.edit = edit
+    tg.esc = esc
+    tg.session = session
+    tg.set_base(API)
+    ftools.cleanup()
+    log("fitur aktif | admin=%s | ai=%s" % (
+        ",".join(str(x) for x in sorted(security.ADMINS)) or "-",
+        "on" if __import__("features.ai", fromlist=["x"]).ready() else "belum ada key"))
+
+    cleanup_old_dirs()
+    for _ in range(WORKERS):
+        threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=progress_loop, daemon=True).start()
+
+    offset = load_offset()
+    while True:
+        try:
+            r = session.get("%s/getUpdates" % API, timeout=70,
+                            params={"timeout": 50, "offset": offset,
+                                    "allowed_updates": json.dumps(
+                                        ["message", "callback_query"])})
+            try:
+                j = r.json()
+            except Exception:
+                time.sleep(3)
+                continue
+            if not j.get("ok"):
+                log("[poll] %s" % str(j.get("description"))[:160])
+                time.sleep(5)
+                continue
+            for u in j.get("result", []):
+                offset = u["update_id"] + 1
+                save_offset(offset)
+                try:
+                    if "message" in u:
+                        handle_message(u["message"])
+                    elif "callback_query" in u:
+                        handle_callback(u["callback_query"])
+                except Exception:
+                    log("[handle] %s" % traceback.format_exc()[:400])
+        except requests.exceptions.ReadTimeout:
+            continue
+        except KeyboardInterrupt:
+            break
+        except Exception:
+            log("[poll] %s" % str(traceback.format_exc())[:300])
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()
