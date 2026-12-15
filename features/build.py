@@ -1,5 +1,6 @@
 """
 build.py — scaffold project baru dari template.
+return: dict {text, file} supaya bot bisa kirim file-nya.
 """
 import os
 
@@ -97,15 +98,16 @@ ALIASES = {
     "discord": "discord_bot",
 }
 
-def build_app(text: str) -> str:
+
+def build_app(text: str):
     parts = text.strip().split()
     if len(parts) < 3 or parts[0].lower() != "bikin":
-        return ("format: `bikin <jenis> <nama>`\n"
-                "jenis: telegram, flask, website, discord")
+        return {"text": ("format: `bikin <jenis> <nama>`\n"
+                         "jenis: telegram, flask, website, discord")}
 
     kind = ALIASES.get(parts[1].lower())
     if not kind:
-        return f"jenis '{parts[1]}' belum ada. pilihan: {list(ALIASES)}"
+        return {"text": f"jenis '{parts[1]}' belum ada. pilihan: {list(ALIASES)}"}
 
     name = parts[2]
     path = os.path.join("out", name)
@@ -120,4 +122,4 @@ def build_app(text: str) -> str:
         with open(target, "w") as f:
             f.write(TEMPLATES[kind].format(name=name))
 
-    return f"dibuat: `{target}`\njenis: {kind}"
+    return {"text": f"dibuat: `{target}`\njenis: {kind}", "file": target}
