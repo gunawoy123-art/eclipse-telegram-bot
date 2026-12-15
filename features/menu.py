@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Menu, perintah, dan routing fitur bot."""
+import crack
 import os
 import re
 import time
@@ -74,6 +75,7 @@ def _ai_limits(uid):
 def kb_home(uid):
     # Tata letak kategori V3, callback diarahkan ke fitur V5 yang sudah ada.
     rows = [
+        [_btn("🔧 Crack/RE", "a|crkmenu"), _btn("🎨 Kreatif", "m|creative")],
         [_btn("🤖 AI", "m|ai"), _btn("📥 Downloader", "m|dl")],
         [_btn("🌐 Internet", "m|internet"), _btn("🎮 Game", "m|game")],
         [_btn("🛠️ Tools", "m|tools"), _btn("🎨 Kreatif", "m|creative")],
@@ -863,6 +865,8 @@ def handle_text(uid, chat_id, mid, text):
         if handle_command(uid, chat_id, mid, text):
             return True
         return False        # /mp3, /audio diteruskan ke handler downloader
+        if crack.handle_text(uid, chat_id, mid, text):
+        return True
 
     st = STATE.get(uid)
     if st and time.time() - st["ts"] <= STATE_TTL:
@@ -888,6 +892,8 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
     """Return True kalau callback ditangani modul ini."""
     if not data.startswith(("m|", "a|")):
         return False
+        if crack.handle_callback(uid, chat_id, mid, data, cb_id):
+        return True
 
     parts = data.split("|")
     head = parts[0]
@@ -1104,6 +1110,9 @@ def handle_document(uid, chat_id, mid, doc):
     st = STATE.get(uid)
     analyzer_mode = bool(st and st.get("action") == "apk" and time.time() - st["ts"] <= STATE_TTL)
     if analyzer_mode:
+        crack.LASTFILE[uid] = path
+        _edit_or_send(chat_id, nid, _static_file_report(path, name),
+                      kb=_kb([[_btn("🧠 Lanjut analisis + patch (AI)", "a|crkfile")], [_btn("⬅️ Menu", "m|home")]]))
         STATE.pop(uid, None)
         _edit_or_send(chat_id, nid, _static_file_report(path, name), kb=_back())
         store.log_event(uid, "static_file_analysis", name[:50])
