@@ -956,7 +956,7 @@ def handle_message(msg):
     if not text:
         return
         try:
-    if commands.handle(uid, chat_id, mid, text):
+            if commands.handle(uid, chat_id, mid, text):
         return
 except Exception:
     log("[commands] %s" % traceback.format_exc()[:300])
