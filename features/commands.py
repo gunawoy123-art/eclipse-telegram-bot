@@ -55,19 +55,37 @@ def _menu_keyboard():
 
 
 def _show_original_menu(uid, chat_id, mid, text) -> bool:
-    """lempar ke menu.py asli (handle_command), bukan handle_text."""
+    """lempar /start & /menu ke menu.py asli; coba banyak nama fungsi."""
+    errors = []
     try:
         import menu as _menu
-        fixed = "/" + text[1:] if text.startswith(".") else text
-        if hasattr(_menu, "handle_command"):
-            if _menu.handle_command(uid, chat_id, mid, fixed):
-                return True
-        if hasattr(_menu, "handle_text"):
-            if _menu.handle_text(uid, chat_id, mid, fixed):
-                return True
+        candidates = [
+            ("handle_command", (uid, chat_id, mid, text)),
+            ("handle_text", (uid, chat_id, mid, text)),
+            ("show_main_menu", (uid, chat_id, mid)),
+            ("start_menu", (uid, chat_id, mid)),
+            ("main_menu", (uid, chat_id, mid)),
+            ("handle_menu", (uid, chat_id, mid, text)),
+            ("menu", (uid, chat_id, mid)),
+        ]
+        for fn_name, args in candidates:
+            fn = getattr(_menu, fn_name, None)
+            if callable(fn):
+                try:
+                    res = fn(*args)
+                    if res is not False:
+                        return True
+                except Exception as e:
+                    errors.append(f"{fn_name}: {e}")
     except Exception as e:
-        print(f"[commands] menu asli error: {e}", flush=True)
-    return False
+        errors.append(f"import menu: {e}")
+
+    if errors:
+        print("[commands] menu asli gagal:", " | ".join(errors), flush=True)
+
+    # fallback menu sederhana; JANGAN biarkan jatuh ke AI
+    tg.send(chat_id, MENU_TEXT, kb=_menu_keyboard(), reply_to=mid)
+    return True
 
 
 def _find_db():
