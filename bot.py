@@ -591,7 +591,7 @@ Q = queue.Queue(maxsize=50)
 def new_job(url, chat_id, user_id, message_id, info=None):
     jid = uuid.uuid4().hex[:10]
     job = {
-        "id": jid, "url": url, "chat_id": chat_id, "user_id": use
+        "id": jid, "url": url, "chat_id": chat_id, "user_id": user_id,
         "message_id": message_id, "info": info, "pct": 0.0,
         "stage": "queued", "created": time.time(), "title": "",
         "notified": set(),
