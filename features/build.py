@@ -1,6 +1,6 @@
 """
 build.py — scaffold project baru dari template.
-return: dict {text, file} supaya bot bisa kirim file-nya.
+return: dict {text, file}.
 """
 import os
 
