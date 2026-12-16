@@ -1,6 +1,6 @@
 """
 crack.py — license checker analyzer + patcher + keygen.
-menyediakan handle(text) dan handle_text(uid, chat_id, mid, text) untuk menu.py.
+handle_text sudah dibatasi: hanya nangkap pesan yang memang minta crack atau file yang beneran ada.
 """
 import re
 import os
@@ -206,9 +206,31 @@ def handle(text: str):
 
 
 def handle_text(uid, chat_id, mid, text) -> bool:
-    """kompatibilitas menu.py: signature (uid, chat_id, mid, text) -> bool."""
+    """hanya tangkap kalau pesan memang minta crack/lisensi atau file beneran ada."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    low = t.lower()
+
+    # abaikan command bot (/start, /menu, dll) kecuali /crack
+    if low.startswith(("/", ".")):
+        if not low.startswith(("/crack", ".crack")):
+            return False
+        t = t[1:].strip()
+        low = t.lower()
+
+    kw = re.search(
+        r"\b(crack|bajak|membajak|bypass|keygen|lisensi|license|serial|aktivasi|patch|unlock)\b",
+        low,
+    )
+    m_path = re.search(r"(/[\w./\-]+)", t)
+
+    # kalau nggak ada kata kunci crack DAN file-nya nggak ada -> biarin menu/AI yang jawab
+    if not kw and not (m_path and os.path.isfile(m_path.group(1))):
+        return False
+
     try:
-        res = handle(text)
+        res = handle(t)
         if not res:
             return False
         _send_result(chat_id, mid, res)
