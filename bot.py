@@ -954,7 +954,7 @@ def handle_message(msg):
             log("[photo] %s" % traceback.format_exc()[:300])
         return
     if not text:
-    return
+        return
 
 try:
     if commands.handle(uid, chat_id, mid, text):
