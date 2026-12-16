@@ -1,8 +1,8 @@
 """
-commands.py — handler semua perintah:
-/start, /menu, /imagine, /code, /translate, /summarize,
-/analyze, /search, /profile, /leaderboard, /help
-mendukung prefix '/' dan '.'.
+commands.py — handler perintah tambahan:
+/imagine, /code, /translate, /summarize, /analyze,
+/search, /profile, /leaderboard, /help
+/start dan /menu sengaja TIDAK ditangani di sini biar pakai menu.py asli.
 """
 import os
 import glob
@@ -15,8 +15,8 @@ from features import deepseek as ds
 from features import re as re_tool
 
 COMMANDS = (
-    "start", "menu", "imagine", "code", "translate", "summarize",
-    "analyze", "search", "profile", "leaderboard", "help",
+    "imagine", "code", "translate", "summarize", "analyze",
+    "search", "profile", "leaderboard", "help",
 )
 
 MENU_TEXT = (
@@ -173,24 +173,11 @@ def handle(uid, chat_id, mid, text) -> bool:
     if not cmd:
         return False
 
-    if cmd == "start":
-        u = _get_user_info(uid)
-        name = u.get("first_name") or u.get("username") or "kamu"
-        tg.send(chat_id,
-                f"👋 <b>Halo, {name}!</b> Aku <b>ECLIPSE</b>.\n\n"
-                "Ketik /menu buat lihat semua perintah, atau langsung ngobrol bebas.",
-                kb=_menu_keyboard(), reply_to=mid)
-        return True
-
-    if cmd == "menu":
-        tg.send(chat_id, MENU_TEXT, kb=_menu_keyboard(), reply_to=mid)
-        return True
-
     if cmd == "help":
         tg.send(chat_id,
                 "❓ <b>Bantuan ECLIPSE</b>\n\n"
-                "• /start — mulai\n"
-                "• /menu — daftar lengkap\n"
+                "• /start — mulai (menu utama)\n"
+                "• /menu — menu lengkap\n"
                 "• /imagine &lt;prompt&gt; — buat gambar AI\n"
                 "• /code &lt;tugas&gt; — bantu coding\n"
                 "• /translate &lt;teks&gt; — terjemah\n"
