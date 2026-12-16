@@ -955,6 +955,7 @@ def handle_message(msg):
         return
     if not text:
         return
+        
         try:
             if commands.handle(uid, chat_id, mid, text):
         return
