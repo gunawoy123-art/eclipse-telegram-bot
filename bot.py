@@ -4,8 +4,10 @@
 ECLIPSE Telegram bot
 - media downloader (yt-dlp)
 - tool router: cheat / crack / build / re
-- DeepSeek AI (kepribadian zaka + memory) + fallback Groq
-- extras: /search, /doc (RAG), /run (code runner)
+- AI: DeepSeek -> Groq -> Pollinations (gratis)
+- extras: /search, /doc, /run
+- commands: /start /menu /imagine /code /translate /summarize
+           /analyze /search /profile /leaderboard /help
 """
 import os
 import re
@@ -104,6 +106,7 @@ session.headers.update({"User-Agent": "eclipse-bot/3.0"})
 
 # ------------------------------------------------------------- telegram -----
 
+
 def api(method, timeout=90, **params):
     for attempt in range(4):
         try:
@@ -196,7 +199,9 @@ def register_commands():
     except Exception:
         pass
 
+
 # --------------------------------------------------------------- helpers ----
+
 
 def human(n):
     if not n:
@@ -348,6 +353,7 @@ def direct_info(url, meta):
 
 # ------------------------------------------------------------ ydl options ---
 
+
 def base_opts(jobdir):
     o = {
         "outtmpl": os.path.join(jobdir, "%(title).80s.%(ext)s"),
@@ -496,7 +502,8 @@ def newest_file(jobdir, mode="video"):
                 best, best_score = (p, sz), score
     return best
 
-# ----------------------------------------------------------- keyboards -----
+# ----------------------------------------------------------- keyboards ------
+
 
 def menu_keyboard(job):
     info = job["info"]
@@ -855,6 +862,7 @@ def _cleanup(jobdir, jid):
 
 # ------------------------------------------------------------- progress -----
 
+
 def progress_loop():
     while True:
         time.sleep(9)
@@ -883,18 +891,23 @@ def progress_loop():
 
 WELCOME = (
     "👋 <b>Halo!</b> Aku ECLIPSE.\n\n"
-    "<b>Tool:</b>\n"
-    "• <code>bikin bot &lt;nama&gt;</code>\n"
-    "• <code>bikin website &lt;nama&gt;</code>\n"
-    "• <code>bikin flask &lt;nama&gt;</code>\n"
-    "• <code>cheat free fire</code> — generate cheat script\n"
-    "• <code>cheat scan &lt;file&gt; &lt;pattern&gt;</code>\n"
-    "• <code>crack &lt;file&gt;</code> — analisa + patch lisensi\n"
-    "• <code>re disasm &lt;file&gt;</code>\n\n"
-    "<b>AI:</b> chat bebas, <code>/model</code> ganti model (deepseek-chat, "
-    "deepseek-reasoner, groq)\n"
-    "<b>Extra:</b> <code>/search &lt;query&gt;</code>, <code>/run &lt;python&gt;</code>, "
-    "<code>/doc add|cari|list</code>\n"
+    "<b>Perintah:</b>\n"
+    "• /start — mulai\n"
+    "• /menu — semua perintah\n"
+    "• /imagine &lt;prompt&gt; — buat gambar\n"
+    "• /code &lt;tugas&gt; — bantu coding\n"
+    "• /translate &lt;teks&gt; — terjemah\n"
+    "• /summarize &lt;teks&gt; — ringkas\n"
+    "• /analyze &lt;file/teks&gt; — analisis\n"
+    "• /search &lt;query&gt; — cari info\n"
+    "• /profile — profilmu\n"
+    "• /leaderboard — peringkat\n"
+    "• /help — bantuan\n\n"
+    "<b>Tool bebas:</b>\n"
+    "• <code>bikin website landingpage</code>\n"
+    "• <code>cheat free fire</code>\n"
+    "• <code>crack /path/file</code>\n"
+    "• <code>re disasm /bin/ls</code>\n\n"
     "<b>Media:</b> kirim link video / <code>/mp3 &lt;link&gt;</code>"
 )
 
@@ -953,20 +966,24 @@ def handle_message(msg):
         except Exception:
             log("[photo] %s" % traceback.format_exc()[:300])
         return
+
     if not text:
         return
 
-try:
-    if commands.handle(uid, chat_id, mid, text):
-        return
-except Exception:
-    log("[commands] %s" % traceback.format_exc()[:300])
+    # --- perintah utama ---
+    try:
+        if commands.handle(uid, chat_id, mid, text):
+            return
+    except Exception:
+        log("[commands] %s" % traceback.format_exc()[:300])
 
+    # --- /model ---
     mres = ds.handle_model_command(text, uid)
     if mres:
         send(chat_id, mres, reply_to=mid)
         return
 
+    # --- /doc /run /search ---
     if text.startswith("/doc"):
         res = extras.handle_doc_command(text, uid=uid)
         if res:
@@ -985,6 +1002,7 @@ except Exception:
         send(chat_id, res, reply_to=mid)
         return
 
+    # --- ECLIPSE tool router ---
     try:
         routed = route_dispatch(text, uid=uid)
     except Exception:
@@ -1003,12 +1021,14 @@ except Exception:
             send(chat_id, routed, reply_to=mid)
         return
 
+    # --- menu bawaan ---
     try:
         if menu.handle_text(uid, chat_id, mid, text):
             return
     except Exception:
         log("[menu] %s" % traceback.format_exc()[:400])
 
+    # --- link / AI ---
     low = text.lower()
     audio_first = low.startswith("/mp3") or low.startswith("/audio")
     m = URL_RE.search(text)
@@ -1088,25 +1108,30 @@ def handle_callback(cb):
     chat_id = (msg.get("chat") or {}).get("id")
     mid = msg.get("message_id")
     uid = (cb.get("from") or {}).get("id")
+
     if uid and chat_id and data.startswith("c:"):
-    try:
-        if commands.handle_callback(uid, chat_id, mid, data, cb_id):
-            return
-    except Exception:
-        log("[cmd-cb] %s" % traceback.format_exc()[:200])
+        try:
+            if commands.handle_callback(uid, chat_id, mid, data, cb_id):
+                return
+        except Exception:
+            log("[cmd-cb] %s" % traceback.format_exc()[:200])
+
     if uid and chat_id:
         try:
             if menu.handle_callback(uid, chat_id, mid, data, cb_id):
                 return
         except Exception:
             log("[cb] %s" % traceback.format_exc()[:300])
+
     if not data.startswith("d|"):
         answer_cb(cb_id)
         return
+
     parts = data.split("|")
     if len(parts) < 4:
         answer_cb(cb_id)
         return
+
     jid, mode, val = parts[1], parts[2], parts[3]
     playlist_all = len(parts) > 4 and parts[4] == "all"
     job = JOBS.get(jid) or PENDING.get(jid)
@@ -1143,6 +1168,7 @@ def handle_callback(cb):
         edit(chat_id, mid, "❌ Antrean server penuh. Coba lagi sebentar.")
 
 # ---------------------------------------------------------------- main ------
+
 
 def load_offset():
     p = os.path.join(BASE, "offset.txt")
@@ -1184,6 +1210,8 @@ def main():
         sys.exit(3)
     log("start as @%s | ffmpeg=%s" % (me.get("username"), HAS_FFMPEG))
 
+    register_commands()
+
     if api("deleteWebhook", drop_pending_updates="false") is None:
         log("[startup] peringatan: deleteWebhook gagal; periksa webhook / konfigurasi Telegram")
 
@@ -1200,7 +1228,6 @@ def main():
         ",".join(str(x) for x in sorted(security.ADMINS)) or "-",
         "on" if ds.ready() else "OFF"))
 
-    # --- self-test AI (log alasan kalau gagal) ---
     try:
         ds.test_connection()
     except Exception:
