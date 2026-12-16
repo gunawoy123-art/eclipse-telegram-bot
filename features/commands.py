@@ -55,11 +55,12 @@ def _menu_keyboard():
 
 
 def _show_original_menu(uid, chat_id, mid, text) -> bool:
-    """lempar /start & /menu ke menu.py asli; kalau gagal, baru fallback."""
+    """lempar /start & /menu ke menu.py asli; support prefix '.' juga."""
     try:
         import menu as _menu
         if hasattr(_menu, "handle_text"):
-            if _menu.handle_text(uid, chat_id, mid, text):
+            fixed = "/" + text[1:] if text.startswith(".") else text
+            if _menu.handle_text(uid, chat_id, mid, fixed):
                 return True
     except Exception as e:
         print(f"[commands] menu asli error: {e}", flush=True)
