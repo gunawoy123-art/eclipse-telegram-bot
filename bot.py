@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Telegram media downloader bot (yt-dlp) + ECLIPSE tool router
+ECLIPSE Telegram bot
+- media downloader (yt-dlp)
+- tool router: cheat / crack / build / re
+- DeepSeek AI (kepribadian zaka + memory)
+- extras: /search, /doc (RAG), /run (code runner)
 """
 import os
 import re
@@ -16,7 +20,6 @@ import traceback
 import subprocess
 import urllib.parse
 
-# --- vendor fallback ---
 BASE = os.path.dirname(os.path.abspath(__file__))
 _vendor = os.path.join(BASE, "vendor")
 if os.path.isdir(_vendor) and _vendor not in sys.path:
@@ -35,6 +38,8 @@ import menu  # noqa: E402
 import tools as ftools  # noqa: E402
 from features.tgapi import tg  # noqa: E402
 from features.router import dispatch as route_dispatch  # noqa: E402
+from features import deepseek as ds  # noqa: E402
+from features import extras  # noqa: E402
 
 # ---------------------------------------------------------------- config ----
 DL_DIR = os.path.join(BASE, "downloads")
@@ -94,7 +99,7 @@ TOKEN = load_token()
 API = "https://api.telegram.org/bot%s" % TOKEN
 
 session = requests.Session()
-session.headers.update({"User-Agent": "zaka-dl-bot/2.0"})
+session.headers.update({"User-Agent": "eclipse-bot/3.0"})
 
 # ------------------------------------------------------------- telegram -----
 
@@ -143,7 +148,6 @@ def edit(chat_id, message_id, text, kb=None):
 
 
 def send_doc(chat_id, path, caption="", reply_to=None):
-    """Kirim file sebagai dokumen (dipakai router: build, cheat trainer, dll)."""
     if not path or not os.path.isfile(path):
         return None
     d = {"chat_id": chat_id, "caption": (caption or "")[:900]}
@@ -855,19 +859,19 @@ def progress_loop():
 # ------------------------------------------------------------- handlers -----
 
 WELCOME = (
-    "👋 <b>Halo!</b> Kirim link video, aku ambil videonya.\n\n"
-    "<b>Perintah tool:</b>\n"
-    "• <code>bikin bot &lt;nama&gt;</code> — scaffold telegram bot\n"
-    "• <code>bikin website &lt;nama&gt;</code> — scaffold html\n"
-    "• <code>bikin flask &lt;nama&gt;</code> — scaffold flask app\n"
-    "• <code>re disasm &lt;file&gt;</code> — objdump\n"
-    "• <code>re strings &lt;file&gt;</code> — strings\n"
-    "• <code>cheat scan &lt;file&gt; &lt;pattern&gt;</code> — pattern scan\n"
-    "• <code>cheat trainer &lt;file&gt; &lt;pattern&gt; &lt;offset_hex&gt;</code>\n"
-    "• <code>crack &lt;file&gt;</code> — analisa lisensi\n\n"
-    "<b>Media:</b>\n"
-    "/mp3 &lt;link&gt; — ambil audio MP3\n"
-    "/help — bantuan"
+    "👋 <b>Halo!</b> Aku ECLIPSE.\n\n"
+    "<b>Tool:</b>\n"
+    "• <code>bikin bot &lt;nama&gt;</code>\n"
+    "• <code>bikin website &lt;nama&gt;</code>\n"
+    "• <code>bikin flask &lt;nama&gt;</code>\n"
+    "• <code>cheat free fire</code> — generate cheat script\n"
+    "• <code>cheat scan &lt;file&gt; &lt;pattern&gt;</code>\n"
+    "• <code>crack &lt;file&gt;</code> — analisa + patch lisensi\n"
+    "• <code>re disasm &lt;file&gt;</code>\n\n"
+    "<b>AI:</b> chat bebas, <code>/model</code> ganti model\n"
+    "<b>Extra:</b> <code>/search &lt;query&gt;</code>, <code>/run &lt;python&gt;</code>, "
+    "<code>/doc add|cari|list</code>\n"
+    "<b>Media:</b> kirim link video / <code>/mp3 &lt;link&gt;</code>"
 )
 
 
@@ -897,11 +901,28 @@ def handle_message(msg):
         return
 
     if msg.get("document"):
+        doc = msg["document"]
+        cap = (msg.get("caption") or "").strip()
+        if cap.lower().startswith("/doc add"):
+            try:
+                file_id = doc.get("file_id")
+                fpath = api("getFile", file_id=file_id)
+                if fpath and fpath.get("file_path"):
+                    url = "https://api.telegram.org/file/bot%s/%s" % (
+                        TOKEN, fpath["file_path"])
+                    r = session.get(url, timeout=30)
+                    name = cap[8:].strip() or doc.get("file_name") or "doc.txt"
+                    saved = extras.save_doc(name, r.text)
+                    send(chat_id, f"dokumen disimpan: `{saved}`", reply_to=mid)
+                    return
+            except Exception:
+                log("[doc-add] %s" % traceback.format_exc()[:200])
         try:
-            menu.handle_document(uid, chat_id, mid, msg["document"])
+            menu.handle_document(uid, chat_id, mid, doc)
         except Exception:
             log("[doc] %s" % traceback.format_exc()[:300])
         return
+
     if msg.get("photo"):
         try:
             menu.handle_photo(uid, chat_id, mid, msg["photo"])
@@ -911,9 +932,31 @@ def handle_message(msg):
     if not text:
         return
 
-    # --- ECLIPSE tool router dulu ---
+    mres = ds.handle_model_command(text, uid)
+    if mres:
+        send(chat_id, mres, reply_to=mid)
+        return
+
+    if text.startswith("/doc"):
+        res = extras.handle_doc_command(text, uid=uid)
+        if res:
+            send(chat_id, res, reply_to=mid)
+            return
+
+    if text.startswith("/run "):
+        res = extras.handle_code_command(text)
+        if res:
+            send(chat_id, res, reply_to=mid)
+            return
+
+    if text.lower().startswith("/search "):
+        q = text[8:].strip()
+        res = extras.web_search(q)
+        send(chat_id, res, reply_to=mid)
+        return
+
     try:
-        routed = route_dispatch(text)
+        routed = route_dispatch(text, uid=uid)
     except Exception:
         routed = None
         log("[router] %s" % traceback.format_exc()[:300])
@@ -930,7 +973,6 @@ def handle_message(msg):
             send(chat_id, routed, reply_to=mid)
         return
 
-    # --- command menu (/start, /menu, /help, dll) ---
     try:
         if menu.handle_text(uid, chat_id, mid, text):
             return
@@ -940,7 +982,31 @@ def handle_message(msg):
     low = text.lower()
     audio_first = low.startswith("/mp3") or low.startswith("/audio")
     m = URL_RE.search(text)
+
     if not m:
+        if ds.ready():
+            try:
+                hist = []
+                try:
+                    from features import agent as _agent
+                    turns = _agent.recall(uid, 8)
+                    hist = [{"role": "user" if t.get("r") == "u" else "assistant",
+                             "content": t.get("t", "")} for t in turns]
+                except Exception:
+                    pass
+                answer = ds.ask(text, history=hist, uid=uid)
+                if answer:
+                    send(chat_id, answer, reply_to=mid)
+                    try:
+                        from features import agent as _agent
+                        _agent.remember(uid, "u", text)
+                        _agent.remember(uid, "b", answer[:300])
+                    except Exception:
+                        pass
+                    return
+            except Exception:
+                log("[deepseek] %s" % traceback.format_exc()[:300])
+
         send(chat_id, "Kirim link video ya, atau buka /menu untuk fitur lain.", reply_to=mid)
         return
 
@@ -1073,7 +1139,9 @@ def main():
     if not TOKEN:
         log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
         sys.exit(2)
-    log("boot | ffmpeg=%s | yt-dlp=%s" % (FFMPEG or "TIDAK ADA", yt_dlp.version.__version__))
+    log("boot | ffmpeg=%s | yt-dlp=%s | deepseek=%s" % (
+        FFMPEG or "TIDAK ADA", yt_dlp.version.__version__,
+        "on" if ds.ready() else "OFF"))
     me = api("getMe")
     if not me:
         log("FATAL: token tidak valid / tidak bisa konek ke Telegram")
@@ -1092,9 +1160,9 @@ def main():
     tg.session = session
     tg.set_base(API)
     ftools.cleanup()
-    log("fitur aktif | admin=%s | ai=%s" % (
+    log("fitur aktif | admin=%s | deepseek=%s | router=on | extras=on" % (
         ",".join(str(x) for x in sorted(security.ADMINS)) or "-",
-        "on" if __import__("features.ai", fromlist=["x"]).ready() else "belum ada key"))
+        "on" if ds.ready() else "OFF"))
 
     cleanup_old_dirs()
     for _ in range(WORKERS):
