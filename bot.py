@@ -1088,7 +1088,8 @@ def handle_callback(cb):
     chat_id = (msg.get("chat") or {}).get("id")
     mid = msg.get("message_id")
     uid = (cb.get("from") or {}).get("id")
-    if uid and chat_id and data.startswith("c:"):
+    if uid and chat_id and
+    data.startswith("c:"):
     try:
         if commands.handle_callback(uid, chat_id, mid, data, cb_id):
             return
