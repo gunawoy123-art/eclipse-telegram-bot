@@ -1,13 +1,14 @@
 """
-deepseek.py — multi-provider AI tahan banting:
-1) DeepSeek API (kalau ada key + saldo)
+deepseek.py — multi-provider AI:
+1) DeepSeek API (kalau key + saldo)
 2) Groq API (kalau GROQ_API_KEY)
-3) Pollinations POST
-4) Pollinations GET
-5) HackClub AI (gratis tanpa key)
+3) DuckDuckGo AI Chat (gratis, tanpa key, jalan di cloud)
+4) Pollinations POST/GET
+5) HackClub AI
 """
 import os
 import re
+import json
 import urllib.parse
 import requests
 
@@ -22,7 +23,12 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 POLL_POST_URL = "https://text.pollinations.ai/openai"
 HACKCLUB_URL = "https://ai.hackclub.com/chat/completions"
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+DDG_STATUS = "https://duckduckgo.com/duckchat/v1/status"
+DDG_CHAT = "https://duckduckgo.com/duckchat/v1/chat"
+DDG_MODEL = "gpt-4o-mini"
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/125.0 Safari/537.36")
 
 
 def _clean(v: str) -> str:
@@ -105,10 +111,12 @@ def set_model(uid, model: str) -> str:
     return "pilihan: pollinations / groq / deepseek-chat / deepseek-reasoner"
 
 
-def _post(url, key, payload, timeout=TIMEOUT):
+def _post(url, key, payload, timeout=TIMEOUT, extra_headers=None):
     headers = {"Content-Type": "application/json", "User-Agent": UA}
     if key:
         headers["Authorization"] = f"Bearer {key}"
+    if extra_headers:
+        headers.update(extra_headers)
     try:
         return requests.post(url, headers=headers, json=payload, timeout=timeout)
     except Exception as e:
@@ -117,11 +125,7 @@ def _post(url, key, payload, timeout=TIMEOUT):
 
 
 def _get(url, timeout=TIMEOUT):
-    headers = {
-        "User-Agent": UA,
-        "Accept": "text/plain, */*",
-        "Referer": "https://eclipse-bot.local/",
-    }
+    headers = {"User-Agent": UA, "Accept": "text/plain, */*"}
     try:
         return requests.get(url, headers=headers, timeout=timeout)
     except Exception as e:
@@ -166,13 +170,72 @@ def _call_groq(messages):
     return None
 
 
+def _call_ddg(messages):
+    """DuckDuckGo AI chat — gratis, tanpa key, biasanya jalan di cloud."""
+    try:
+        s = requests.Session()
+        s.headers.update({
+            "User-Agent": UA,
+            "Accept": "text/event-stream",
+            "x-vqd-accept": "1",
+        })
+        r0 = s.get(DDG_STATUS, timeout=20)
+        vqd = r0.headers.get("x-vqd-4") or r0.headers.get("X-Vqd-4")
+        if not vqd:
+            print(f"[ddg] no vqd (HTTP {r0.status_code})", flush=True)
+            return None
+
+        ddg_msgs = []
+        for m in messages:
+            role = m.get("role")
+            content = str(m.get("content") or "").strip()
+            if not content:
+                continue
+            if role == "system":
+                role = "user"
+                content = "[Instruksi sistem] " + content
+            if role not in ("user", "assistant"):
+                role = "user"
+            ddg_msgs.append({"role": role, "content": content})
+        if not ddg_msgs:
+            return None
+        if ddg_msgs[-1]["role"] != "user":
+            ddg_msgs.append({"role": "user", "content": "lanjutkan"})
+
+        payload = {"model": DDG_MODEL, "messages": ddg_msgs[-12:]}
+        r1 = s.post(DDG_CHAT, json=payload, timeout=TIMEOUT, headers={
+            "x-vqd-4": vqd,
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        })
+        if r1.status_code != 200:
+            print(f"[ddg] HTTP {r1.status_code}: {r1.text[:200]}", flush=True)
+            return None
+
+        out = []
+        for line in r1.text.splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+                if obj.get("message"):
+                    out.append(obj["message"])
+            except Exception:
+                continue
+        res = "".join(out).strip()
+        return res if res else None
+    except Exception as e:
+        print(f"[ddg] exc: {e}", flush=True)
+        return None
+
+
 def _call_poll_post(messages):
-    payload = {
-        "model": "openai",
-        "messages": messages,
-        "temperature": 0.7,
-        "referrer": "eclipsebot",
-    }
+    payload = {"model": "openai", "messages": messages,
+               "temperature": 0.7, "referrer": "eclipsebot"}
     r = _post(POLL_POST_URL, "", payload)
     if r is None:
         return None
@@ -202,25 +265,22 @@ def _call_poll_get(messages):
         elif role == "user":
             lines.append(content)
         elif role == "assistant":
-            lines.append(f"Jawaban sebelumnya: {content[:300]}")
+            lines.append(f"Sebelumnya: {content[:300]}")
     prompt = (sys_txt + "\n\n" if sys_txt else "") + "\n\n".join(lines[-4:])
     if not prompt.strip():
         return None
     q = urllib.parse.quote(prompt[:2000], safe="")
-    urls = [
+    for u in (
         f"https://text.pollinations.ai/{q}?model=openai&referrer=eclipsebot",
-        f"https://text.pollinations.ai/{q}?model=openai-fast&referrer=eclipsebot",
         f"https://text.pollinations.ai/{q}?referrer=eclipsebot",
-    ]
-    for u in urls:
+    ):
         r = _get(u, timeout=40)
-        if r is None:
-            continue
-        if r.status_code == 200 and r.text and r.text.strip():
+        if r is not None and r.status_code == 200 and r.text and r.text.strip():
             txt = r.text.strip()
             if not txt.startswith("<!DOCTYPE"):
                 return txt[:4000]
-        print(f"[poll-get] HTTP {r.status_code}: {r.text[:120]}", flush=True)
+        if r is not None:
+            print(f"[poll-get] HTTP {r.status_code}: {r.text[:120]}", flush=True)
     return None
 
 
@@ -250,7 +310,7 @@ def chat(messages, model="pollinations", **kw):
         if res:
             return res
 
-    for fn in (_call_poll_post, _call_poll_get, _call_hackclub):
+    for fn in (_call_ddg, _call_poll_post, _call_poll_get, _call_hackclub):
         try:
             res = fn(messages)
             if res:
@@ -293,7 +353,12 @@ def handle_model_command(text: str, uid):
 def test_connection():
     print(f"[ai] deepseek={'on' if DEEPSEEK_KEY else 'off'} | groq={'on' if GROQ_KEY else 'off'}", flush=True)
     probe = [{"role": "user", "content": "hi"}]
-    for name, fn in (("poll-post", _call_poll_post), ("poll-get", _call_poll_get), ("hackclub", _call_hackclub)):
+    for name, fn in (
+        ("ddg", _call_ddg),
+        ("poll-post", _call_poll_post),
+        ("poll-get", _call_poll_get),
+        ("hackclub", _call_hackclub),
+    ):
         try:
             r = fn(probe)
             if r:
