@@ -1,8 +1,5 @@
 """
-commands.py — handler perintah tambahan:
-/imagine, /code, /translate, /summarize, /analyze,
-/search, /profile, /leaderboard, /help
-/start dan /menu sengaja TIDAK ditangani di sini biar pakai menu.py asli.
+commands.py — handler perintah tambahan + delegasi /start & /menu ke menu.py asli.
 """
 import os
 import glob
@@ -15,8 +12,8 @@ from features import deepseek as ds
 from features import re as re_tool
 
 COMMANDS = (
-    "imagine", "code", "translate", "summarize", "analyze",
-    "search", "profile", "leaderboard", "help",
+    "start", "menu", "imagine", "code", "translate", "summarize",
+    "analyze", "search", "profile", "leaderboard", "help",
 )
 
 MENU_TEXT = (
@@ -55,6 +52,25 @@ def _menu_keyboard():
             [{"text": "❓ Help", "callback_data": "c:help"}],
         ]
     }
+
+
+def _show_original_menu(uid, chat_id, mid, text) -> bool:
+    """coba lempar /start & /menu ke menu.py asli dulu."""
+    try:
+        import menu as _menu
+        if hasattr(_menu, "handle_text"):
+            if _menu.handle_text(uid, chat_id, mid, text):
+                return True
+    except Exception as e:
+        try:
+            tg.send(chat_id, f"menu asli error: {e}", reply_to=mid)
+        except Exception:
+            pass
+        return True
+
+    # fallback kalau menu.py nggak nangkep
+    tg.send(chat_id, MENU_TEXT, kb=_menu_keyboard(), reply_to=mid)
+    return True
 
 
 def _find_db():
@@ -172,6 +188,9 @@ def handle(uid, chat_id, mid, text) -> bool:
     cmd, arg = parse_command(text)
     if not cmd:
         return False
+
+    if cmd in ("start", "menu"):
+        return _show_original_menu(uid, chat_id, mid, text)
 
     if cmd == "help":
         tg.send(chat_id,
