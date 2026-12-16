@@ -40,6 +40,7 @@ from features.tgapi import tg  # noqa: E402
 from features.router import dispatch as route_dispatch  # noqa: E402
 from features import deepseek as ds  # noqa: E402
 from features import extras  # noqa: E402
+from features import commands  # noqa: E402
 
 # ---------------------------------------------------------------- config ----
 DL_DIR = os.path.join(BASE, "downloads")
