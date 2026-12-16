@@ -16,13 +16,53 @@ COMMANDS = (
     "analyze", "search", "profile", "leaderboard", "help",
 )
 
+MENU_TEXT = (
+    "📋 <b>MENU ECLIPSE</b>\n\n"
+    "• /start — memulai\n"
+    "• /menu — semua perintah\n"
+    "• /imagine &lt;prompt&gt; — buat gambar\n"
+    "• /code &lt;tugas&gt; — bantu coding\n"
+    "• /translate &lt;teks&gt; — terjemah\n"
+    "• /summarize &lt;teks&gt; — ringkas\n"
+    "• /analyze &lt;file/teks&gt; — analisis file\n"
+    "• /search &lt;query&gt; — cari info\n"
+    "• /profile — profilmu\n"
+    "• /leaderboard — peringkat\n"
+    "• /help — bantuan\n\n"
+    "<b>Tool bebas:</b>\n"
+    "• <code>bikin website landingpage</code>\n"
+    "• <code>cheat free fire</code>\n"
+    "• <code>crack /path/file</code>\n"
+    "• <code>re disasm /bin/ls</code>\n\n"
+    "<b>Media:</b> kirim link video atau <code>/mp3 &lt;link&gt;</code>"
+)
+
+
+def _menu_keyboard():
+    return {
+        "inline_keyboard": [
+            [{"text": "👤 Profile", "callback_data": "c:profile"},
+             {"text": "🏆 Leaderboard", "callback_data": "c:leaderboard"}],
+            [{"text": "🖼 Imagine", "callback_data": "c:imagine"},
+             {"text": "💻 Code", "callback_data": "c:code"}],
+            [{"text": "🌐 Translate", "callback_data": "c:translate"},
+             {"text": "📝 Summarize", "callback_data": "c:summarize"}],
+            [{"text": "🔍 Search", "callback_data": "c:search"},
+             {"text": "🧪 Analyze", "callback_data": "c:analyze"}],
+            [{"text": "❓ Help", "callback_data": "c:help"}],
+        ]
+    }
+
 
 def _show_original_menu(uid, chat_id, mid, text) -> bool:
-    """lempar ke menu.py asli. /menu diterjemahin ke /start biar kebuka menu lama."""
+    """lempar ke menu.py asli (handle_command), bukan handle_text."""
     try:
         import menu as _menu
+        fixed = "/" + text[1:] if text.startswith(".") else text
+        if hasattr(_menu, "handle_command"):
+            if _menu.handle_command(uid, chat_id, mid, fixed):
+                return True
         if hasattr(_menu, "handle_text"):
-            fixed = "/" + text[1:] if text.startswith(".") else text
             if _menu.handle_text(uid, chat_id, mid, fixed):
                 return True
     except Exception as e:
@@ -146,7 +186,6 @@ def handle(uid, chat_id, mid, text) -> bool:
     if not cmd:
         return False
 
-    # /start & /menu -> lempar ke menu.py asli, /menu diarahkan ke /start
     if cmd in ("start", "menu"):
         target = "/start"
         return _show_original_menu(uid, chat_id, mid, target)
