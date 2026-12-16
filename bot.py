@@ -4,7 +4,7 @@
 ECLIPSE Telegram bot
 - media downloader (yt-dlp)
 - tool router: cheat / crack / build / re
-- DeepSeek AI (kepribadian zaka + memory)
+- DeepSeek AI (kepribadian zaka + memory) + fallback Groq
 - extras: /search, /doc (RAG), /run (code runner)
 """
 import os
@@ -591,7 +591,7 @@ Q = queue.Queue(maxsize=50)
 def new_job(url, chat_id, user_id, message_id, info=None):
     jid = uuid.uuid4().hex[:10]
     job = {
-        "id": jid, "url": url, "chat_id": chat_id, "user_id": user_id,
+        "id": jid, "url": url, "chat_id": chat_id, "user_id": use
         "message_id": message_id, "info": info, "pct": 0.0,
         "stage": "queued", "created": time.time(), "title": "",
         "notified": set(),
@@ -868,7 +868,8 @@ WELCOME = (
     "• <code>cheat scan &lt;file&gt; &lt;pattern&gt;</code>\n"
     "• <code>crack &lt;file&gt;</code> — analisa + patch lisensi\n"
     "• <code>re disasm &lt;file&gt;</code>\n\n"
-    "<b>AI:</b> chat bebas, <code>/model</code> ganti model\n"
+    "<b>AI:</b> chat bebas, <code>/model</code> ganti model (deepseek-chat, "
+    "deepseek-reasoner, groq)\n"
     "<b>Extra:</b> <code>/search &lt;query&gt;</code>, <code>/run &lt;python&gt;</code>, "
     "<code>/doc add|cari|list</code>\n"
     "<b>Media:</b> kirim link video / <code>/mp3 &lt;link&gt;</code>"
@@ -1139,7 +1140,7 @@ def main():
     if not TOKEN:
         log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
         sys.exit(2)
-    log("boot | ffmpeg=%s | yt-dlp=%s | deepseek=%s" % (
+    log("boot | ffmpeg=%s | yt-dlp=%s | ai=%s" % (
         FFMPEG or "TIDAK ADA", yt_dlp.version.__version__,
         "on" if ds.ready() else "OFF"))
     me = api("getMe")
@@ -1160,9 +1161,15 @@ def main():
     tg.session = session
     tg.set_base(API)
     ftools.cleanup()
-    log("fitur aktif | admin=%s | deepseek=%s | router=on | extras=on" % (
+    log("fitur aktif | admin=%s | ai=%s | router=on | extras=on" % (
         ",".join(str(x) for x in sorted(security.ADMINS)) or "-",
         "on" if ds.ready() else "OFF"))
+
+    # --- self-test AI (log alasan kalau gagal) ---
+    try:
+        ds.test_connection()
+    except Exception:
+        log("[ai-test] %s" % traceback.format_exc()[:200])
 
     cleanup_old_dirs()
     for _ in range(WORKERS):
