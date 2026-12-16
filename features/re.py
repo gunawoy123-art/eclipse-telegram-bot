@@ -6,6 +6,7 @@ dua format:
 """
 import subprocess, shutil, os
 
+
 def _run(cmd: list[str], timeout: int = 30) -> str:
     if not shutil.which(cmd[0]):
         return f"tool tidak terpasang: {cmd[0]}"
@@ -38,11 +39,9 @@ def _do(action: str, path: str) -> str:
 def re_cmd(text: str) -> str:
     parts = text.strip().split()
 
-    # format 1: re <aksi> <file>
     if len(parts) >= 3 and parts[0].lower() == "re":
         return _do(parts[1].lower(), parts[2])
 
-    # format 2: <aksi> <file>  (disasm, strings, readelf, objdump, dll)
     if len(parts) >= 2:
         action = parts[0].lower()
         path = parts[1]
