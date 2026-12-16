@@ -2,9 +2,10 @@
 deepseek.py — multi-provider AI:
 1) DeepSeek API (kalau key + saldo)
 2) Groq API (kalau GROQ_API_KEY)
-3) DuckDuckGo AI Chat (gratis, tanpa key, jalan di cloud)
-4) Pollinations POST/GET
-5) HackClub AI
+3) DuckDuckGo AI Chat (pakai VQD hash baru)
+4) Pollinations POST
+5) Pollinations GET
+6) HackClub AI
 """
 import os
 import re
@@ -171,7 +172,7 @@ def _call_groq(messages):
 
 
 def _call_ddg(messages):
-    """DuckDuckGo AI chat — gratis, tanpa key, biasanya jalan di cloud."""
+    """DuckDuckGo AI chat — pakai VQD hash baru (x-vqd-hash-1)."""
     try:
         s = requests.Session()
         s.headers.update({
@@ -180,7 +181,12 @@ def _call_ddg(messages):
             "x-vqd-accept": "1",
         })
         r0 = s.get(DDG_STATUS, timeout=20)
-        vqd = r0.headers.get("x-vqd-4") or r0.headers.get("X-Vqd-4")
+        vqd = (
+            r0.headers.get("x-vqd-hash-1")
+            or r0.headers.get("X-Vqd-Hash-1")
+            or r0.headers.get("x-vqd-4")
+            or r0.headers.get("X-Vqd-4")
+        )
         if not vqd:
             print(f"[ddg] no vqd (HTTP {r0.status_code})", flush=True)
             return None
@@ -203,11 +209,13 @@ def _call_ddg(messages):
             ddg_msgs.append({"role": "user", "content": "lanjutkan"})
 
         payload = {"model": DDG_MODEL, "messages": ddg_msgs[-12:]}
-        r1 = s.post(DDG_CHAT, json=payload, timeout=TIMEOUT, headers={
+        headers = {
+            "x-vqd-hash-1": vqd,
             "x-vqd-4": vqd,
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
-        })
+        }
+        r1 = s.post(DDG_CHAT, json=payload, timeout=TIMEOUT, headers=headers)
         if r1.status_code != 200:
             print(f"[ddg] HTTP {r1.status_code}: {r1.text[:200]}", flush=True)
             return None
