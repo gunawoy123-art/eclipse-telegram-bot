@@ -174,6 +174,28 @@ def log(msg):
     sys.stdout.write("%s %s\n" % (time.strftime("%H:%M:%S"), msg))
     sys.stdout.flush()
 
+
+def register_commands():
+    cmds = [
+        {"command": "start",       "description": "memulai"},
+        {"command": "menu",        "description": "semua perintah"},
+        {"command": "imagine",     "description": "buat gambar"},
+        {"command": "code",        "description": "bantu coding"},
+        {"command": "translate",   "description": "terjemah"},
+        {"command": "summarize",   "description": "ringkas"},
+        {"command": "analyze",     "description": "analisis file"},
+        {"command": "search",      "description": "cari info"},
+        {"command": "profile",     "description": "profilmu"},
+        {"command": "leaderboard", "description": "peringkat"},
+        {"command": "help",        "description": "bantuan"},
+    ]
+    res = api("setMyCommands", commands=json.dumps(cmds))
+    log("[commands] register -> %s" % ("ok" if res else "gagal"))
+    try:
+        api("setChatMenuButton", menu_button=json.dumps({"type": "commands"}))
+    except Exception:
+        pass
+
 # --------------------------------------------------------------- helpers ----
 
 def human(n):
@@ -933,6 +955,11 @@ def handle_message(msg):
         return
     if not text:
         return
+        try:
+    if commands.handle(uid, chat_id, mid, text):
+        return
+except Exception:
+    log("[commands] %s" % traceback.format_exc()[:300])
 
     mres = ds.handle_model_command(text, uid)
     if mres:
@@ -1060,6 +1087,12 @@ def handle_callback(cb):
     chat_id = (msg.get("chat") or {}).get("id")
     mid = msg.get("message_id")
     uid = (cb.get("from") or {}).get("id")
+    if uid and chat_id and data.startswith("c:"):
+    try:
+        if commands.handle_callback(uid, chat_id, mid, data, cb_id):
+            return
+    except Exception:
+        log("[cmd-cb] %s" % traceback.format_exc()[:200])
     if uid and chat_id:
         try:
             if menu.handle_callback(uid, chat_id, mid, data, cb_id):
