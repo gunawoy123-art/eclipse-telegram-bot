@@ -1,110 +1,64 @@
-# -*- coding: utf-8 -*-
-"""Jembatan tipis ke Bot API — diisi oleh bot.py saat start (hindari import melingkar)."""
-import os
-import html
-import json
-import time
-
-import requests
+"""
+tgapi.py — jembatan tipis ke Bot API untuk modul features.
+kompatibel dengan bot.py: tg.api, tg.send, tg.edit, tg.esc, tg.session, tg.set_base.
+"""
 
 
-class TG:
-    api = None          # bot.api(method, **params)
-    send = None         # bot.send(chat_id, text, kb=..., reply_to=...)
-    edit = None         # bot.edit(chat_id, message_id, text, kb=...)
-    esc = None          # bot.esc
-    session = None      # requests.Session
-
+class _TG:
     def __init__(self):
-        self.tmp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tmp")
+        self.api = None
+        self.send = None
+        self.edit = None
+        self.esc = None
+        self.session = None
+        self.base = ""
+
+    def set_base(self, base: str):
+        self.base = base or ""
+
+    def get(self, method, timeout=60, **params):
+        if not self.session or not self.base:
+            return None
         try:
-            os.makedirs(self.tmp, exist_ok=True)
+            r = self.session.get("%s/%s" % (self.base, method), params=params, timeout=timeout)
+            j = r.json()
+            return j.get("result") if j.get("ok") else None
         except Exception:
-            pass
+            return None
 
-    # --- util ---
-    def e(self, t):
-        return (self.esc or html.escape)(str(t))
-
-    def say(self, chat_id, text, kb=None, reply_to=None):
-        return (self.send or (lambda *a, **k: None))(chat_id, text, kb=kb, reply_to=reply_to)
-
-    def photo(self, chat_id, path, caption="", reply_to=None):
-        p = {"chat_id": chat_id, "caption": caption[:1000], "parse_mode": "HTML"}
-        if reply_to:
-            p["reply_to_message_id"] = reply_to
-            p["allow_sending_without_reply"] = "true"
+    def post(self, method, timeout=90, **params):
+        if not self.session or not self.base:
+            return None
         try:
-            with open(path, "rb") as f:
-                r = self.session.post("%s/sendPhoto" % self.base(), data=p,
-                                      files={"photo": f}, timeout=180)
-            return r.json().get("ok", False)
+            r = self.session.post("%s/%s" % (self.base, method), data=params, timeout=timeout)
+            j = r.json()
+            return j.get("result") if j.get("ok") else None
         except Exception:
-            return False
-
-    def video(self, chat_id, path, caption="", kb=None, reply_to=None):
-        """Kirim video menu dengan caption dan inline keyboard."""
-        p = {"chat_id": chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
-        if kb:
-            p["reply_markup"] = json.dumps(kb, ensure_ascii=False)
-        if reply_to:
-            p["reply_to_message_id"] = reply_to
-            p["allow_sending_without_reply"] = "true"
-        try:
-            with open(path, "rb") as f:
-                r = self.session.post("%s/sendVideo" % self.base(), data=p,
-                                      files={"video": f}, timeout=300)
-            result = r.json()
-            if not result.get("ok"):
-                print("[menu-video] Telegram API: %s" % result.get("description", "unknown error"))
-            return bool(result.get("ok"))
-        except Exception as ex:
-            print("[menu-video] gagal mengirim video: %s" % str(ex)[:180])
-            return False
+            return None
 
     def document(self, chat_id, path, caption="", reply_to=None):
-        p = {"chat_id": chat_id, "caption": caption[:1000], "parse_mode": "HTML"}
+        import os
+        if not self.session or not self.base or not os.path.isfile(path):
+            return None
+        d = {"chat_id": chat_id, "caption": (caption or "")[:900]}
         if reply_to:
-            p["reply_to_message_id"] = reply_to
+            d["reply_to_message_id"] = reply_to
+            d["allow_sending_without_reply"] = "true"
         try:
-            with open(path, "rb") as f:
-                r = self.session.post("%s/sendDocument" % self.base(), data=p,
-                                      files={"document": f}, timeout=300)
-            return r.json().get("ok", False)
+            with open(path, "rb") as fh:
+                r = self.session.post(
+                    "%s/sendDocument" % self.base, data=d, timeout=120,
+                    files={"document": (os.path.basename(path), fh,
+                                        "application/octet-stream")})
+            j = r.json()
+            return j.get("result") if j.get("ok") else None
         except Exception:
-            return False
+            return None
 
-    def base(self):
-        return getattr(self, "_base", "")
-
-    def set_base(self, b):
-        self._base = b
-
-    # --- file dari Telegram ---
-    def fetch_file(self, file_id, max_mb=20, suffix=""):
-        """Unduh file Telegram ke tmp, return path atau (None, alasan)."""
-        info = self.api("getFile", file_id=file_id)
-        if not info:
-            return None, "file tidak bisa diambil"
-        size = info.get("file_size") or 0
-        if size > max_mb * 1024 * 1024:
-            return None, "file kebesaran (maks %d MB)" % max_mb
-        url = "https://api.telegram.org/file/bot%s/%s" % (self._token(), info["file_path"])
-        try:
-            r = self.session.get(url, timeout=180)
-            if r.status_code != 200:
-                return None, "gagal unduh file (%s)" % r.status_code
-            name = os.path.basename(info["file_path"]) or ("file%s" % suffix)
-            path = os.path.join(self.tmp, "%d_%s" % (int(time.time()), name))
-            with open(path, "wb") as f:
-                f.write(r.content)
-            return path, None
-        except Exception as ex:
-            return None, "gagal unduh: %s" % str(ex)[:80]
-
-    def _token(self):
-        b = self.base()  # https://api.telegram.org/bot<TOKEN>
-        return b.split("/bot")[-1] if "/bot" in b else ""
+    def answer_cb(self, cb_id, text="", alert=False):
+        return self.post("answerCallbackQuery", callback_query_id=cb_id,
+                         text=(text or "")[:190],
+                         show_alert="true" if alert else "false")
 
 
-tg = TG()
+tg = _TG()
