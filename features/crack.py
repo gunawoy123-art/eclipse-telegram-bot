@@ -1,5 +1,6 @@
 """
-crack.py — license checker analyzer + patcher + keygen skeleton.
+crack.py — license checker analyzer + patcher + keygen.
+menyediakan handle(text) dan handle_text(uid, chat_id, mid, text) untuk menu.py.
 """
 import re
 import os
@@ -135,6 +136,29 @@ def keygen_skeleton():
     return out
 
 
+def _send_result(chat_id, mid, res):
+    from features.tgapi import tg
+    if isinstance(res, dict):
+        tg.send(chat_id, res.get("text") or "selesai.", reply_to=mid)
+        fp = res.get("file")
+        if fp:
+            try:
+                if hasattr(tg, "document"):
+                    tg.document(chat_id, fp, caption=os.path.basename(fp), reply_to=mid)
+                elif tg.session and tg.base:
+                    with open(fp, "rb") as fh:
+                        tg.session.post(
+                            f"{tg.base}/sendDocument",
+                            data={"chat_id": chat_id, "caption": os.path.basename(fp)},
+                            files={"document": (os.path.basename(fp), fh)},
+                            timeout=120,
+                        )
+            except Exception:
+                pass
+    else:
+        tg.send(chat_id, str(res), reply_to=mid)
+
+
 def handle(text: str):
     m = re.search(r"(/[\w./\-]+)", text)
     if not m:
@@ -179,3 +203,15 @@ def handle(text: str):
         return {"text": result, "file": out_path}
 
     return result
+
+
+def handle_text(uid, chat_id, mid, text) -> bool:
+    """kompatibilitas menu.py: signature (uid, chat_id, mid, text) -> bool."""
+    try:
+        res = handle(text)
+        if not res:
+            return False
+        _send_result(chat_id, mid, res)
+        return True
+    except Exception:
+        return False
