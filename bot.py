@@ -2,7 +2,9 @@
 # -*- coding: utf-8 -*-
 """
 ECLIPSE Telegram bot
-- media downloader (yt-dlp) — support file sampai 5GB via local Bot API + split
+- media downloader (yt-dlp) — support file sampai 5GB
+  • jika TG_API_BASE diset (local Bot API): kirim utuh sampai ~1.9GB per file
+  • jika cloud API (api.telegram.org): otomatis pecah tiap ~45MB
 - tool router: cheat / crack / build / re
 - AI: OVH / LLM7 / Pollinations / AI Horde / DDG / DeepSeek / Groq
 - extras: /search, /doc, /run
@@ -48,8 +50,6 @@ from features import commands  # noqa: E402
 DL_DIR = os.path.join(BASE, "downloads")
 os.makedirs(DL_DIR, exist_ok=True)
 
-MAX_UPLOAD = 5 * 1024 * 1024 * 1024       # 5 GB batas download
-TG_PART_SIZE = 1900 * 1024 * 1024         # 1.9 GB per bagian (limit local Bot API ~2GB)
 WORKERS = 2
 MAX_PENDING_PER_USER = 3
 INFO_TTL = 1800
@@ -103,7 +103,9 @@ TOKEN = load_token()
 
 # ------------------------------------------------- local Bot API support ----
 _api_base = (os.environ.get("TG_API_BASE") or "").strip().rstrip("/")
-if _api_base:
+USE_LOCAL_API = bool(_api_base)
+
+if USE_LOCAL_API:
     if _api_base.endswith("/bot"):
         API = "%s%s" % (_api_base, TOKEN)
     else:
@@ -111,8 +113,23 @@ if _api_base:
 else:
     API = "https://api.telegram.org/bot%s" % TOKEN
 
+# batas ukuran mengikuti jenis API:
+MAX_UPLOAD = 5 * 1024 * 1024 * 1024            # boleh download sampai 5 GB
+if USE_LOCAL_API:
+    TG_PART_SIZE = 1900 * 1024 * 1024          # local API: kirim utuh sampai 1.9GB
+else:
+    TG_PART_SIZE = 45 * 1024 * 1024            # cloud API: pecah tiap 45MB
+
 session = requests.Session()
-session.headers.update({"User-Agent": "eclipse-bot/3.1"})
+session.headers.update({"User-Agent": "eclipse-bot/3.2"})
+
+
+def file_url_base():
+    """base URL untuk download file dari Bot API."""
+    if USE_LOCAL_API:
+        return API.replace("/bot", "/file/bot", 1)
+    return "https://api.telegram.org/file/bot%s" % TOKEN
+
 
 # ------------------------------------------------------------- telegram -----
 
@@ -170,7 +187,7 @@ def send_doc(chat_id, path, caption="", reply_to=None):
         d["allow_sending_without_reply"] = "true"
     try:
         with open(path, "rb") as fh:
-            return session.post("%s/sendDocument" % API, data=d, timeout=1800,
+            return session.post("%s/sendDocument" % API, data=d, timeout=3600,
                                 files={"document": (os.path.basename(path), fh,
                                                     "application/octet-stream")})
     except Exception as e:
@@ -580,6 +597,7 @@ def info_text(job):
             meta.append("📦 %s" % human(size))
         meta.append("🎞 %s" % (i.get("ext") or "?").upper())
         lines.append("  ".join(meta))
+        lines.append("  ".join(meta))
         if size > MAX_UPLOAD:
             lines.append("⚠️ Di atas 5GB — nggak bisa diunduh.")
         lines.append("\nPilih di bawah 👇")
@@ -588,7 +606,7 @@ def info_text(job):
         ents = [e for e in (i.get("entries") or []) if e]
         title = i.get("title") or "Playlist"
         return ("📃 <b>%s</b>\n👤 %s\n🎞 %d video\n\nPilih format di bawah 👇"
-               % (esc(title), esc(i.get("uploader") or i.get("channel") or "-"), len(ents)))
+                % (esc(title), esc(i.get("uploader") or i.get("channel") or "-"), len(ents)))
     lines = ["🎬 <b>%s</b>" % esc(i.get("title") or "Video")]
     up = i.get("uploader") or i.get("channel") or i.get("uploader_id")
     if up:
@@ -774,16 +792,24 @@ def worker():
                     size = os.path.getsize(path)
                 except OSError:
                     pass
+
             if size > MAX_UPLOAD:
                 edit(job["chat_id"], job["message_id"],
                      "⚠️ File %s melebihi batas 5GB. Pilih resolusi lebih kecil." % human(size))
             elif size > TG_PART_SIZE:
+                # perlu dipecah (cloud 45MB / local 1.9GB)
                 parts = split_file(path)
                 total = len(parts)
                 base_title = job.get("title") or "file"
                 all_ok = True
                 for i, p in enumerate(parts, 1):
                     job["title"] = "%s (part %d/%d)" % (base_title, i, total)
+                    try:
+                        edit(job["chat_id"], job["message_id"],
+                             "📤 Mengirim part %d/%d (%s)…" %
+                             (i, total, human(os.path.getsize(p))))
+                    except Exception:
+                        pass
                     ok = upload(job, p, os.path.getsize(p), "doc")
                     if not ok:
                         all_ok = False
@@ -996,8 +1022,7 @@ def handle_message(msg):
                 file_id = doc.get("file_id")
                 fpath = api("getFile", file_id=file_id)
                 if fpath and fpath.get("file_path"):
-                    url = "https://api.telegram.org/file/bot%s/%s" % (
-                        TOKEN, fpath["file_path"])
+                    url = "%s/%s" % (file_url_base(), fpath["file_path"])
                     r = session.get(url, timeout=30)
                     name = cap[8:].strip() or doc.get("file_name") or "doc.txt"
                     saved = extras.save_doc(name, r.text)
@@ -1042,7 +1067,7 @@ def handle_message(msg):
             return
 
     if text.startswith("/run "):
-        res = extras.handle_code_command(text)
+               res = extras.handle_code_command(text)
         if res:
             send(chat_id, res, reply_to=mid)
             return
@@ -1252,10 +1277,10 @@ def main():
     if not TOKEN:
         log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
         sys.exit(2)
-    log("boot | api=%s | ffmpeg=%s | yt-dlp=%s | ai=%s" % (
-        "local" if _api_base else "cloud",
+    log("boot | api=%s | ffmpeg=%s | yt-dlp=%s | ai=%s | part=%s" % (
+        "local" if USE_LOCAL_API else "cloud",
         FFMPEG or "TIDAK ADA", yt_dlp.version.__version__,
-        "on" if ds.ready() else "OFF"))
+        "on" if ds.ready() else "OFF", human(TG_PART_SIZE)))
     me = api("getMe")
     if not me:
         log("FATAL: token tidak valid / tidak bisa konek ke Telegram")
