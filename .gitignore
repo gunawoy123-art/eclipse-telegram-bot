@@ -1,0 +1,22 @@
+# secrets & data lokal — jangan pernah di-commit
+.env
+token.txt
+cookies.txt
+ai_key.txt
+admins.txt
+
+# data runtime
+data/bot.db
+data/*.db
+offset.txt
+downloads/
+out/
+samples/*
+!samples/.gitkeep
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/

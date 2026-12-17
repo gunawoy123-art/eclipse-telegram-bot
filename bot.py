@@ -52,7 +52,9 @@ os.makedirs(DL_DIR, exist_ok=True)
 MAX_UPLOAD = 49 * 1024 * 1024          # default bot resmi; bisa dinaikkan (lihat bawah)
 MAX_PARTS = 60                         # maksimal potongan per file
 SEND_DELAY = 1.2                       # jeda antar potongan (anti flood)
-AUTO_SPLIT = os.environ.get("AUTO_SPLIT", "1").strip() not in ("0", "false", "no")
+# MATI secara default: video SELALU dikirim utuh satu file, tidak pernah dipecah.
+# Nyalakan (AUTO_SPLIT=1) hanya kalau kamu memang mau file dipecah jadi beberapa bagian.
+AUTO_SPLIT = os.environ.get("AUTO_SPLIT", "0").strip().lower() in ("1", "true", "yes", "on")
 WORKERS = 2
 MAX_PENDING_PER_USER = 3
 INFO_TTL = 1800
@@ -83,26 +85,64 @@ if not os.path.exists(COOKIES):
     COOKIES = None
 
 
+TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
+
+
+def _clean_token(raw):
+    """Buang spasi, kutip, 'bot' prefix, BOM, dan karakter tak terlihat."""
+    t = str(raw or "").replace("\ufeff", "").strip().strip("\r\n")
+    t = t.strip().strip('"').strip("'").strip()
+    if t.lower().startswith("bot") and TOKEN_RE.match(t[3:]):
+        t = t[3:]
+    return "".join(ch for ch in t if ch.isprintable() and not ch.isspace())
+
+
 def load_token():
-    tok = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
-    if tok:
-        return tok
-    for name in ("token.txt", ".env"):
-        p = os.path.join(BASE, name)
-        if os.path.exists(p):
-            txt = open(p, encoding="utf-8", errors="ignore").read()
+    """Ambil token + alasan kalau gagal (biar log-nya jelas, bukan 'tidak valid')."""
+    raw = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN")
+           or os.environ.get("TOKEN") or "")
+    src = "env"
+    if not str(raw).strip():
+        src = "file"
+        raw = ""
+        for name in ("token.txt", ".env"):
+            p = os.path.join(BASE, name)
+            if not os.path.exists(p):
+                continue
+            try:
+                txt = open(p, encoding="utf-8", errors="ignore").read()
+            except Exception:
+                continue
             if name == ".env":
-                m = re.search(r"(?:BOT_TOKEN|TELEGRAM_BOT_TOKEN)\s*=\s*(\S+)", txt)
+                m = re.search(r"(?:BOT_TOKEN|TELEGRAM_BOT_TOKEN)\s*=\s*(.+)", txt)
                 if m:
-                    return m.group(1).strip().strip('"').strip("'")
+                    raw = m.group(1).split("#")[0]
+                    src = ".env"
+                    break
             else:
                 t = txt.strip()
                 if t:
-                    return t.splitlines()[0].strip()
-    return ""
+                    raw = t.splitlines()[0]
+                    src = "token.txt"
+                    break
+
+    tok = _clean_token(raw)
+    if not tok:
+        return "", "kosong (tidak ada BOT_TOKEN di env, token.txt, maupun .env)"
+    if not TOKEN_RE.match(tok):
+        hint = ""
+        if tok.startswith("ISI_") or "TOKEN" in tok.upper():
+            hint = " — isinya masih placeholder/contoh, bukan token asli"
+        elif ":" not in tok:
+            hint = " — tidak ada tanda ':' (format harus 123456789:AA...)"
+        elif not tok.split(":", 1)[0].isdigit():
+            hint = " — bagian sebelum ':' harus angka (ID bot)"
+        return "", ("format salah%s. Ketemu %d karakter%s"
+                    % (hint, len(tok), (" dari %s" % src) if src != "env" else ""))
+    return tok, ""
 
 
-TOKEN = load_token()
+TOKEN, TOKEN_ERROR = load_token()
 
 
 def _env_int(name, default):
@@ -115,18 +155,39 @@ def _env_int(name, default):
 _api_raw = (os.environ.get("TELEGRAM_API_BASE") or os.environ.get("BOT_API_BASE")
             or os.environ.get("TG_API_BASE") or "").strip()
 API = "https://api.telegram.org/bot%s" % TOKEN
+API_ROOT = "https://api.telegram.org"
 if _api_raw:
     if "%s" in _api_raw:
         API = _api_raw.rstrip("/") % TOKEN
     else:
         _api_raw = _api_raw.rstrip("/")
         API = _api_raw + ("" if _api_raw.endswith(TOKEN) else "/bot" + TOKEN)
+    API_ROOT = (API[:-len("/bot" + TOKEN)] if API.endswith("/bot" + TOKEN)
+                else _api_raw)
 
-# Bot API lokal (telegram-bot-api) bisa kirim sampai 2000MB — inilah mode "tanpa limit".
-LOCAL_API = bool(re.search(r"(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])", API))
-MAX_UPLOAD = _env_int("UPLOAD_LIMIT_MB", 2000 if LOCAL_API else 49) * 1024 * 1024
-# batas satu potongan: sedikit di bawah limit supaya aman
+# URL unduh file: <root>/file/bot<token>/<file_path>
+# (di mode lokal, root-nya 127.0.0.1, bukan api.telegram.org)
+FILE_API = "%s/file/bot%s" % (API_ROOT, TOKEN)
+
+# Bot API lokal (telegram-bot-api --local) bisa kirim 2000MB dalam SATU file.
+# Ini satu-satunya cara video besar terkirim utuh tanpa dipecah.
+BOTAPI_DIR = (os.environ.get("BOTAPI_DIR") or "").strip() or os.path.join(BASE, "botapi")
+LOCAL_API = bool(re.search(
+    r"(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|host\.docker\.internal"
+    r"|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})", API))
+_limit_mb = _env_int("UPLOAD_LIMIT_MB", 2000 if LOCAL_API else 49)
+if not LOCAL_API and _limit_mb > 50:
+    # Bot API resmi menolak file > 50MB (400 Request Entity Too Large).
+    # Tanpa server Bot API lokal, angka besar cuma bikin upload gagal terus.
+    _limit_mb = 50
+MAX_UPLOAD = max(5, _limit_mb) * 1024 * 1024
+# batas satu potongan (HANYA dipakai kalau AUTO_SPLIT=1 dinyalakan manual)
 SINGLE_LIMIT = max(20, min(MAX_UPLOAD // (1024 * 1024) - 2, 1950)) * 1024 * 1024
+
+LAST_API_ERROR = {"status": 0, "code": 0, "desc": "", "body": ""}
+LAST_UPLOAD_TOOBIG = {"hit": False}
 
 session = requests.Session()
 session.headers.update({"User-Agent": "eclipse-bot/3.0"})
@@ -135,25 +196,38 @@ session.headers.update({"User-Agent": "eclipse-bot/3.0"})
 
 
 def api(method, timeout=90, **params):
+    """Panggil Bot API. Kalau gagal, alasan aslinya dicatat di LAST_API_ERROR
+    supaya log tidak cuma bilang 'token tidak valid' tanpa sebab."""
     for attempt in range(4):
         try:
             r = session.post("%s/%s" % (API, method), data=params, timeout=timeout)
+            body = (r.text or "")[:400]
             try:
                 j = r.json()
             except Exception:
+                LAST_API_ERROR.update(status=r.status_code, code=0,
+                                      desc="respons bukan JSON (bukan Telegram?)",
+                                      body=body)
+                log("[api] %s -> HTTP %s non-JSON: %s"
+                    % (method, r.status_code, body[:200]))
                 time.sleep(2)
                 continue
             if j.get("ok"):
                 return j.get("result")
-            desc = str(j.get("description", ""))
-            if j.get("error_code") == 429 or "Too Many Requests" in desc:
-                wait = int(j.get("parameters", {}).get("retry_after", 3))
+            desc = str(j.get("description") or "")
+            code = j.get("error_code") or 0
+            LAST_API_ERROR.update(status=r.status_code, code=code, desc=desc, body=body)
+            if code == 429 or "Too Many Requests" in desc:
+                wait = int((j.get("parameters") or {}).get("retry_after", 3) or 3)
                 time.sleep(min(wait, 30))
                 continue
-            log("[api] %s -> %s" % (method, desc))
+            log("[api] %s -> HTTP %s / %s / %s | %s"
+                % (method, r.status_code, code or "-", desc or "(tanpa keterangan)",
+                   body[:200]))
             return None
-        except Exception as e:
-            log("[api] %s error: %s" % (method, e))
+        except requests.exceptions.RequestException as e:
+            LAST_API_ERROR.update(status=0, code=0, desc=str(e)[:200], body="")
+            log("[api] %s error jaringan: %s" % (method, str(e)[:200]))
             time.sleep(2 + attempt)
     return None
 
@@ -699,12 +773,13 @@ def direct_download(job, mode):
     os.makedirs(jobdir, exist_ok=True)
     meta = job.get("info") or {}
     dst = os.path.join(jobdir, meta.get("_filename") or name_from_url(url))
+    tmp = dst + ".part"
     total = int(meta.get("filesize") or 0)
     got = 0
     job["stage"] = "downloading"
     job["got"] = 0
 
-    with open(dst, "wb") as f:
+    with open(tmp, "wb") as f:
         for attempt in range(4):
             if total and got >= total:
                 break
@@ -717,6 +792,15 @@ def direct_download(job, mode):
                 time.sleep(2 + attempt * 3)
                 continue
             try:
+                # Kalau server mengabaikan header Range dan mengirim file penuh
+                # (HTTP 200) padahal kita sudah punya sebagian, sambungan lama
+                # bikin file rusak/duplikat. Mulai ulang dari nol.
+                if got and r.status_code == 200:
+                    log("[direct] server tidak dukung resume — unduh ulang dari awal")
+                    f.seek(0)
+                    f.truncate(0)
+                    got = 0
+                    job["got"] = 0
                 for chunk in r.iter_content(64 * 1024):
                     if not chunk:
                         continue
@@ -732,14 +816,24 @@ def direct_download(job, mode):
                     r.close()
                 except Exception:
                     pass
+                f.flush()
             if not total or got >= total:
                 break
 
-    size = os.path.getsize(dst)
+    size = os.path.getsize(tmp)
     if size == 0:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
         raise RuntimeError("file kosong / tidak ada isi")
     if total and size + 4096 < total:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
         raise RuntimeError("unduhan tidak lengkap (%s / %s)" % (human(size), human(total)))
+    os.replace(tmp, dst)
     if mode == "audio":
         job["stage"] = "processing"
         return _to_mp3(dst, jobdir)
@@ -748,10 +842,16 @@ def direct_download(job, mode):
 
 def worker():
     while True:
-        jid, mode, height, playlist_all = Q.get()
+        item = Q.get()
+        jid, mode, height, playlist_all = item[:4]
+        q_chat = item[4] if len(item) > 4 else None
         mode = MODE_ALIAS.get(mode, mode)
         job = JOBS.get(jid)
         if not job:
+            # sesi sudah dibuang reaper: jangan sampai kuota user nyangkut
+            if q_chat is not None:
+                with LOCK:
+                    ACTIVE_PER_USER[q_chat] = max(0, ACTIVE_PER_USER.get(q_chat, 1) - 1)
             Q.task_done()
             continue
         jobdir = os.path.join(DL_DIR, jid)
@@ -863,6 +963,9 @@ def split_media(job, path, mode, part_bytes):
                     cmd += ["-c", "copy"]
                 cmd += ["-f", "segment", "-segment_time", str(seg),
                         "-reset_timestamps", "1"]
+                if mode == "audio" and ext == ".mp3":
+                    # tanpa ini, segment muxer bingung mau bungkus mp3 ke apa
+                    cmd += ["-segment_format", "mp3"]
                 if ext in (".mp4", ".m4v", ".mov"):
                     cmd += ["-segment_format_options", "movflags=+faststart"]
                 cmd.append(pattern)
@@ -951,6 +1054,14 @@ def upload(job, path, size, mode, caption=None):
     fname = os.path.basename(path)
     ext = os.path.splitext(path)[1].lower()
     send_action(chat_id, "upload_audio" if mode == "audio" else "upload_video")
+    if size and size > 150 * 1024 * 1024:
+        # unggahan besar butuh waktu — kasih tanda biar user tidak mengira macet
+        try:
+            edit(chat_id, job["message_id"],
+                 "📤 Mengunggah <b>%s</b> (%s) — satu file utuh, mohon tunggu…"
+                 % (esc(cap[:120]), human(size)))
+        except Exception:
+            pass
 
     def post(method, field, mime, extra=None):
         d = {"chat_id": chat_id, "caption": cap, "supports_streaming": "true"}
@@ -1000,6 +1111,13 @@ def upload(job, path, size, mode, caption=None):
                 return True
             last_desc = str(j.get("description", ""))[:200]
             log("[upload] %s gagal: %s" % (method, last_desc))
+            low = last_desc.lower()
+            if (j.get("error_code") in (413, 400)
+                    and ("too large" in low or "too big" in low
+                         or "entity too large" in low)):
+                # limit bot ini ternyata lebih kecil dari perkiraan
+                LAST_UPLOAD_TOOBIG["hit"] = True
+                break
             if j.get("error_code") == 429 or "too many requests" in last_desc.lower():
                 wait = (j.get("parameters") or {}).get("retry_after", 5)
                 try:
@@ -1013,7 +1131,7 @@ def upload(job, path, size, mode, caption=None):
     return False
 
 
-def upload_parts(job, parts, mode):
+def upload_parts(job, parts, mode, binary_split=False):
     """Kirim potongan satu per satu (berurutan, ada jeda biar tidak kena flood)."""
     chat_id = job["chat_id"]
     title = job["title"] or "file"
@@ -1032,9 +1150,17 @@ def upload_parts(job, parts, mode):
             return False
         if idx < total:
             time.sleep(SEND_DELAY)
-    note = ("✅ Semua %d bagian terkirim.\nGabung pakai ffmpeg:\n"
-            "<code>ffmpeg -f concat -safe 0 -i list.txt -c copy hasil.mp4</code>\n"
-            "(list.txt = daftar file bagian)" % total)
+    if binary_split:
+        note = ("✅ Semua %d bagian terkirim.\n"
+                "Ini potongan biner (bukan video terpisah). Gabung dengan:\n"
+                "• Windows: buka bagian 01 pakai 7-Zip, Extract → hasil utuh\n"
+                "• Linux/Mac: <code>cat namafile.part* > hasil</code>\n"
+                "(semua bagian harus ada di folder yang sama)" % total)
+    else:
+        note = ("✅ Semua %d bagian terkirim.\nTiap bagian bisa diputar sendiri. "
+                "Kalau mau digabung jadi satu:\n"
+                "<code>ffmpeg -f concat -safe 0 -i list.txt -c copy hasil.mp4</code>\n"
+                "(list.txt = daftar file bagian, urut 01,02,03…)" % total)
     try:
         session.post("%s/sendMessage" % API,
                      data={"chat_id": chat_id, "text": note, "parse_mode": "HTML",
@@ -1044,25 +1170,119 @@ def upload_parts(job, parts, mode):
     return True
 
 
+def fit_single(job, path, mode):
+    """Perkecil media jadi SATU file yang muat di limit — TIDAK dipecah.
+
+    Dipakai kalau file lebih besar dari batas server Bot API (misal video 2,4 GB
+    di server lokal yang batasnya 2000 MB). Hasilnya tetap satu file utuh,
+    cuma bitrate-nya diturunkan supaya muat.
+    """
+    if not HAS_FFMPEG:
+        return None
+    ext = os.path.splitext(path)[1].lower()
+    is_av = ext in MEDIA_EXT or ext in AUDIO_EXT
+    if not is_av:
+        return None
+    dur = media_duration(path)
+    if dur <= 0:
+        return None
+    # target total bitrate (kbps) biar hasil akhir ~90% dari batas
+    total_kbps = (MAX_UPLOAD * 8.0 / dur / 1000.0) * 0.90
+    outdir = os.path.dirname(path)
+    if mode == "audio" or ext in AUDIO_EXT:
+        abr = int(max(64, min(320, total_kbps)))
+        out = os.path.join(outdir, "utuh_audio.mp3")
+        cmd = [FFMPEG, "-y", "-loglevel", "error", "-i", path, "-vn",
+               "-c:a", "libmp3lame", "-b:a", "%dk" % abr, out]
+    else:
+        vbr = int(max(200, total_kbps - 128))
+        out = os.path.join(outdir, "utuh_video.mp4")
+        cmd = [FFMPEG, "-y", "-loglevel", "error", "-i", path,
+               "-c:v", "libx264", "-preset", "veryfast",
+               "-b:v", "%dk" % vbr,
+               "-maxrate", "%dk" % int(vbr * 1.25),
+               "-bufsize", "%dk" % int(vbr * 2),
+               "-c:a", "aac", "-b:a", "128k",
+               "-movflags", "+faststart", out]
+    log("[fit] perkecil %s → target %dkbps (1 file)" % (os.path.basename(path), total_kbps))
+    try:
+        subprocess.run(cmd, timeout=7200, check=False)
+    except Exception as e:
+        log("[fit] ffmpeg gagal: %s" % str(e)[:150])
+        return None
+    try:
+        return out if os.path.getsize(out) > 0 else None
+    except OSError:
+        return None
+
+
 def deliver(job, path, size, mode, jid=None):
-    """Kirim hasil unduhan. Kalau di atas limit bot → pecah otomatis."""
+    """Kirim hasil unduhan sebagai SATU file utuh — tidak pernah dipecah.
+
+    Urutan:
+      1. muat di limit  → kirim apa adanya (utuh).
+      2. pakai server Bot API lokal (2000MB) → kalau masih kebesaran,
+         perkecil jadi satu file lalu kirim utuh.
+      3. tidak bisa     → jelaskan cara mengaktifkan mode tanpa batas + tombol pilihan.
+    (Pemecahan lama hanya jalan kalau AUTO_SPLIT=1 dinyalakan manual.)
+    """
     chat_id = job["chat_id"]
     mid = job["message_id"]
+    title = job["title"] or "file"
+
+    # 1) kirim utuh apa adanya
     if size <= MAX_UPLOAD:
-        return upload(job, path, size, mode)
+        LAST_UPLOAD_TOOBIG["hit"] = False
+        ok = upload(job, path, size, mode)
+        if ok:
+            return True
+        if not LAST_UPLOAD_TOOBIG["hit"]:
+            return False
+        log("[upload] ditolak ukuran — coba perkecil jadi satu file")
 
-    need = int(math.ceil(size / float(SINGLE_LIMIT)))
-    if AUTO_SPLIT and need <= MAX_PARTS:
+    # 2) server Bot API lokal aktif → perkecil, tetap satu file
+    if LOCAL_API:
         edit(chat_id, mid,
-             "📦 <b>%s</b>\n%s — di atas limit %s.\n"
-             "Aku pecah otomatis jadi ±%d bagian dan kirim satu-satu, tunggu ya…"
-             % (esc(job["title"][:120]), human(size), human(MAX_UPLOAD), need))
-        parts = split_media(job, path, mode, SINGLE_LIMIT)
-        if parts:
-            part_mode = "doc" if ".part" in os.path.basename(parts[0]) else mode
-            return upload_parts(job, parts, part_mode)
-        log("[split] gagal memecah %s" % os.path.basename(path))
+             "📦 <b>%s</b>\n%s — di atas batas %s.\n"
+             "Aku perkecil jadi <b>satu file utuh</b> (tidak dipecah), tunggu ya…"
+             % (esc(title[:120]), human(size), human(MAX_UPLOAD)))
+        fitted = fit_single(job, path, mode)
+        if fitted:
+            try:
+                fsize = os.path.getsize(fitted)
+            except OSError:
+                fsize = 0
+            LAST_UPLOAD_TOOBIG["hit"] = False
+            if fsize and upload(job, fitted, fsize, mode):
+                return True
+        log("[fit] gagal memperkecil %s" % os.path.basename(path))
 
+    # 3) pemecahan HANYA kalau diminta manual (AUTO_SPLIT=1)
+    if AUTO_SPLIT:
+        limit = SINGLE_LIMIT
+        for _attempt in range(3):
+            need = int(math.ceil(size / float(limit)))
+            if need > MAX_PARTS:
+                break
+            edit(chat_id, mid,
+                 "📦 <b>%s</b>\n%s — di atas limit %s.\n"
+                 "Aku pecah jadi ±%d bagian dan kirim satu-satu, tunggu ya…"
+                 % (esc(title[:120]), human(size), human(MAX_UPLOAD), need))
+            parts = split_media(job, path, mode, limit)
+            if parts:
+                binary = ".part" in os.path.basename(parts[0])
+                part_mode = "doc" if binary else mode
+                LAST_UPLOAD_TOOBIG["hit"] = False
+                ok = upload_parts(job, parts, part_mode, binary_split=binary)
+                if ok or not LAST_UPLOAD_TOOBIG["hit"]:
+                    return ok
+                log("[split] Telegram menolak ukuran bagian — kecilkan 20% lalu ulang")
+            else:
+                log("[split] gagal memecah %s" % os.path.basename(path))
+                break
+            limit = max(10 * 1024 * 1024, int(limit * 0.8))
+
+    # 4) tidak bisa kirim utuh → jelaskan + tombol pilihan kualitas
     rows = []
     if HAS_FFMPEG:
         rows.append([{"text": "🎵 Ambil MP3", "callback_data": "d|%s|a|0" % (jid or job["id"])}])
@@ -1071,9 +1291,15 @@ def deliver(job, path, size, mode, jid=None):
     rows.append([{"text": "📄 Kirim sebagai dokumen",
                   "callback_data": "d|%s|d|0" % (jid or job["id"])}])
     edit(chat_id, mid,
-         "⚠️ <b>%s</b>\nUkuran %s — terlalu besar buat dikirim sekali "
-         "(limit %s).\n\nPilih salah satu 👇"
-         % (esc(job["title"][:120]), human(size), human(MAX_UPLOAD)),
+         "⚠️ <b>%s</b>\nUkuran %s — Bot API resmi Telegram menolak file di atas %s, "
+         "jadi tidak mungkin dikirim utuh lewat server biasa.\n\n"
+         "<b>Biar keluar UTUH satu file (sampai 2 GB):</b>\n"
+         "1. Buka my.telegram.org → <i>API development tools</i> → salin "
+         "<b>api_id</b> &amp; <b>api_hash</b>\n"
+         "2. Railway → Variables → tambah <code>API_ID</code> dan <code>API_HASH</code>\n"
+         "3. Redeploy. Setelah itu video 1–2 GB terkirim utuh, tidak dipecah lagi.\n\n"
+         "Sementara ini pilih salah satu 👇"
+         % (esc(title[:120]), human(size), human(MAX_UPLOAD)),
          {"inline_keyboard": rows})
     return False
 
@@ -1187,8 +1413,17 @@ def handle_message(msg):
                 file_id = doc.get("file_id")
                 fpath = api("getFile", file_id=file_id)
                 if fpath and fpath.get("file_path"):
-                    url = "https://api.telegram.org/file/bot%s/%s" % (
-                        TOKEN, fpath["file_path"])
+                    # mode Bot API lokal (--local) balikin path absolut di disk,
+                    # bukan URL — jadi dibaca langsung, tidak lewat HTTP.
+                    local_fp = fpath["file_path"]
+                    if os.path.isabs(local_fp) and os.path.exists(local_fp):
+                        with open(local_fp, "r", encoding="utf-8", errors="ignore") as fh:
+                            raw_text = fh.read()
+                        name = cap[8:].strip() or doc.get("file_name") or "doc.txt"
+                        saved = extras.save_doc(name, raw_text)
+                        send(chat_id, f"dokumen disimpan: `{saved}`", reply_to=mid)
+                        return
+                    url = "%s/%s" % (FILE_API, local_fp)
                     r = session.get(url, timeout=30)
                     name = cap[8:].strip() or doc.get("file_name") or "doc.txt"
                     saved = extras.save_doc(name, r.text)
@@ -1233,7 +1468,7 @@ def handle_message(msg):
             return
 
     if text.startswith("/run "):
-        res = extras.handle_code_command(text)
+        res = extras.handle_code_command(text, uid=uid)
         if res:
             send(chat_id, res, reply_to=mid)
             return
@@ -1330,7 +1565,12 @@ def handle_message(msg):
                 else:
                     ACTIVE_PER_USER[chat_id] = ACTIVE_PER_USER.get(chat_id, 0) + 1
                     edit(chat_id, note_id, "⬇️ <b>%s</b>\nMengunduh MP3…" % esc(job["title"][:90]))
-                Q.put((job["id"], "audio", 0, False))
+                try:
+                    Q.put((job["id"], "audio", 0, False, chat_id), timeout=5)
+                except Exception:
+                    with LOCK:
+                        ACTIVE_PER_USER[chat_id] = max(0, ACTIVE_PER_USER.get(chat_id, 1) - 1)
+                    edit(chat_id, note_id, "❌ Antrean server penuh. Coba lagi sebentar.")
                 return
             edit(chat_id, note_id, info_text(job), menu_keyboard(job))
         except Exception as e:
@@ -1407,7 +1647,7 @@ def handle_callback(cb):
         note += " · playlist (maks 10)"
     edit(chat_id, mid, note)
     try:
-        Q.put((jid, mode, height, playlist_all), timeout=5)
+        Q.put((jid, mode, height, playlist_all, chat_id), timeout=5)
     except Exception:
         with LOCK:
             ACTIVE_PER_USER[chat_id] = max(0, ACTIVE_PER_USER.get(chat_id, 1) - 1)
@@ -1443,16 +1683,123 @@ def cleanup_old_dirs():
         pass
 
 
+def start_health_server():
+    """Kalau di-deploy sebagai Web Service (Railway/Render/Koyeb), platform
+    mengharuskan ada port yang listen. Tanpa ini service dianggap mati.
+    Di mode Worker port ini tidak dipakai, jadi aman."""
+    port = _env_int("PORT", 0)
+    if not port:
+        return
+    try:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(b"ECLIPSE bot alive")
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("0.0.0.0", port), _H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        log("health server di port %d (biar platform tidak menganggap mati)" % port)
+    except Exception as e:
+        log("[health] gagal buka port %d: %s" % (port, str(e)[:120]))
+
+
+def jobs_reaper():
+    """Buang sesi lama dari memori (dulu JOBS/PENDING tidak pernah dibersihkan)."""
+    while True:
+        time.sleep(120)
+        try:
+            now = time.time()
+            with LOCK:
+                for jid, job in list(JOBS.items()):
+                    expire = job.get("_expire") or (job.get("created", now) + INFO_TTL)
+                    if now > expire:
+                        JOBS.pop(jid, None)
+                for jid, job in list(PENDING.items()):
+                    if now > job.get("created", now) + INFO_TTL:
+                        PENDING.pop(jid, None)
+                for cid, n in list(ACTIVE_PER_USER.items()):
+                    if n <= 0:
+                        ACTIVE_PER_USER.pop(cid, None)
+            cleanup_old_dirs()
+        except Exception:
+            pass
+
+
 def main():
-    if not TOKEN:
-        log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
+    global API, API_ROOT, FILE_API, LOCAL_API, MAX_UPLOAD, SINGLE_LIMIT
+    if TOKEN_ERROR:
+        log("FATAL: BOT_TOKEN %s" % TOKEN_ERROR)
+        log("Perbaiki: set environment variable BOT_TOKEN di dashboard hosting, "
+            "isinya token dari @BotFather (contoh 123456789:AAH...). "
+            "Kalau bot pernah di-revoke/regenerate, ambil token baru.")
         sys.exit(2)
-    log("boot | ffmpeg=%s | yt-dlp=%s | ai=%s" % (
-        FFMPEG or "TIDAK ADA", yt_dlp.version.__version__,
-        "on" if ds.ready() else "OFF"))
+    log("boot | token=%s…%s (%d char) | ffmpeg=%s | yt-dlp=%s | ai=%s"
+        % (TOKEN[:6], TOKEN[-4:], len(TOKEN), FFMPEG or "TIDAK ADA",
+           yt_dlp.version.__version__, "on" if ds.ready() else "OFF"))
+    if not HAS_FFMPEG:
+        log("[warn] ffmpeg tidak ketemu — MP3 & pemecahan video tidak jalan. "
+            "Pakai Dockerfile yang sudah disertakan, atau pasang paket ffmpeg.")
+    if not LOCAL_API and _env_int("UPLOAD_LIMIT_MB", 0) > 50:
+        log("[warn] UPLOAD_LIMIT_MB > 50 tanpa Bot API lokal — diturunkan ke 50MB "
+            "(batas keras Telegram). Pakai server Bot API lokal kalau mau 2GB.")
+    if LOCAL_API:
+        log("mode TANPA PECAH aktif | Bot API lokal %s | batas kirim %s satu file"
+            % (API_ROOT, human(MAX_UPLOAD)))
+    else:
+        log("[info] Bot API resmi (batas %s/file). Video di atas itu tidak bisa "
+            "dikirim utuh — isi API_ID & API_HASH supaya server Bot API lokal nyala."
+            % human(MAX_UPLOAD))
+
+    start_health_server()
+
+    # Server Bot API lokal kadang butuh beberapa detik sebelum siap. Jangan
+    # biarkan bot mati karena itu — tunggu sebentar, kalau tetap tidak ada
+    # baru pakai server resmi (dengan batas 50MB) supaya bot tetap hidup.
+    if _api_raw and LOCAL_API:
+        _ready = False
+        for _ in range(30):
+            try:
+                if session.get("%s/getMe" % API, timeout=10).status_code < 500:
+                    _ready = True
+                    break
+            except Exception:
+                pass
+            time.sleep(2)
+        if not _ready:
+            log("[warn] server Bot API lokal belum merespons dalam 60 detik — "
+                "sementara pakai api.telegram.org (upload maks 50MB, video besar "
+                "belum bisa utuh sampai server lokal siap).")
+            API_ROOT = "https://api.telegram.org"
+            API = "%s/bot%s" % (API_ROOT, TOKEN)
+            FILE_API = "%s/file/bot%s" % (API_ROOT, TOKEN)
+            LOCAL_API = False
+            MAX_UPLOAD = 50 * 1024 * 1024
+            SINGLE_LIMIT = 48 * 1024 * 1024
+
     me = api("getMe")
     if not me:
-        log("FATAL: token tidak valid / tidak bisa konek ke Telegram")
+        e = LAST_API_ERROR
+        log("FATAL: getMe gagal — HTTP %s / code %s / %s"
+            % (e["status"] or "-", e["code"] or "-", e["desc"] or "tanpa keterangan"))
+        if e["code"] == 401 or "Unauthorized" in e["desc"]:
+            log("Artinya: token DITOLAK Telegram (dicabut/di-revoke atau salah ketik). "
+                "Buka @BotFather -> /mybots -> API Token -> Revoke lalu salin yang baru.")
+        elif e["code"] == 404 or e["status"] == 404:
+            log("Artinya: URL/token tidak dikenali. Biasanya token ada karakter "
+                "kepotong, atau TELEGRAM_API_BASE diisi alamat yang salah.")
+        elif e["status"] == 0:
+            log("Artinya: tidak bisa menghubungi api.telegram.org dari server ini "
+                "(jaringan/DNS/proxy hosting). Coba redeploy atau ganti region.")
+        else:
+            log("Artinya: respons aneh dari server. Jalankan `python3 cek-token.py` "
+                "untuk lihat HTTP status + isi respons mentahnya.")
         sys.exit(3)
     log("start as @%s | ffmpeg=%s" % (me.get("username"), HAS_FFMPEG))
 
@@ -1483,6 +1830,7 @@ def main():
     for _ in range(WORKERS):
         threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=progress_loop, daemon=True).start()
+    threading.Thread(target=jobs_reaper, daemon=True).start()
 
     offset = load_offset()
     while True:

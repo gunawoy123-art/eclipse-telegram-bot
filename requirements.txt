@@ -1,10 +1,16 @@
+# Inti bot — HTTP ke Bot API, downloader, media tools
 requests>=2.31
 yt-dlp>=2025.1.1
+
+# Media & dokumen
 imageio-ffmpeg>=0.5.1
 pillow>=10.0
-qrcode>=7.4
 pypdf>=4.0
 python-docx>=1.1
+qrcode>=7.4
 
-# Manolo AI agent library (used behind the existing ECLIPSE Telegram menu)
-manolo-bot>=0.6.1,<0.7
+# Catatan: paket `manolo-bot` sengaja dihapus. Paket itu tidak di-import
+# di kode ini sama sekali, tapi menarik langchain + transformers + langgraph
+# (ratusan MB, butuh Python >=3.12) dan sering bikin build Railway timeout
+# atau kehabisan memori. Kalau nanti kamu memang mau memakainya, tambahkan
+# sendiri: pip install "manolo-bot>=0.6.1,<0.7"

@@ -30,7 +30,10 @@ Panduan lengkap fitur baru: BACA-FITUR.txt
 - Antrean + worker terbatas, aman untuk RAM kecil (2 worker default).
 - Kalau Telegram menolak video, otomatis dikirim sebagai dokumen.
 - Unduhan terputus -> lanjut sendiri (resume) sampai 4 kali coba.
-- Batas kirim Bot API resmi ~50MB per file.
+- Video TIDAK PERNAH dipecah. Image Docker ikut menyalakan server Bot API
+  lokal (mode --local), jadi satu video sampai 2000 MB terkirim utuh.
+  Syarat: isi API_ID & API_HASH dari my.telegram.org.
+  Detail: baca TANPA-PECAH.md
 
 ISI PAKET
 - bot.py             kode utama
