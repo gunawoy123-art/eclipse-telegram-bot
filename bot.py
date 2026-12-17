@@ -1138,8 +1138,8 @@ def handle_message(msg):
                     edit(chat_id, note_id, "⏳ Antrean: <b>%s</b> (MP3)" % esc(job["title"][:90]))
                 else:
                     ACTIVE_PER_USER[chat_id] = ACTIVE_PER_USER.get(chat_id, 0) + 1
-                    edit(chat_id, note_id, "⬇️ <b>%s</b>\nMengunduh MP3…" % esc(job["title"][:90]
-                                                                               Q.put((job["id"], "audio", 0, False))
+                    edit(chat_id, note_id, "⬇️ <b>%s</b>\nMengunduh MP3…" % esc(job["title"][:90]))
+                Q.put((job["id"], "audio", 0, False))
                 return
             edit(chat_id, note_id, info_text(job), menu_keyboard(job))
         except Exception as e:
