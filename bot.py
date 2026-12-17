@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """
 ECLIPSE Telegram bot
-- media downloader (yt-dlp)
+- media downloader (yt-dlp) — support file sampai 5GB via local Bot API + split
 - tool router: cheat / crack / build / re
-- AI: DeepSeek -> Groq -> Pollinations (gratis)
+- AI: OVH / LLM7 / Pollinations / AI Horde / DDG / DeepSeek / Groq
 - extras: /search, /doc, /run
 - commands: /start /menu /imagine /code /translate /summarize
            /analyze /search /profile /leaderboard /help
@@ -48,7 +48,8 @@ from features import commands  # noqa: E402
 DL_DIR = os.path.join(BASE, "downloads")
 os.makedirs(DL_DIR, exist_ok=True)
 
-MAX_UPLOAD = 49 * 1024 * 1024
+MAX_UPLOAD = 5 * 1024 * 1024 * 1024       # 5 GB batas download
+TG_PART_SIZE = 1900 * 1024 * 1024         # 1.9 GB per bagian (limit local Bot API ~2GB)
 WORKERS = 2
 MAX_PENDING_PER_USER = 3
 INFO_TTL = 1800
@@ -99,10 +100,19 @@ def load_token():
 
 
 TOKEN = load_token()
-API = "https://api.telegram.org/bot%s" % TOKEN
+
+# ------------------------------------------------- local Bot API support ----
+_api_base = (os.environ.get("TG_API_BASE") or "").strip().rstrip("/")
+if _api_base:
+    if _api_base.endswith("/bot"):
+        API = "%s%s" % (_api_base, TOKEN)
+    else:
+        API = "%s/bot%s" % (_api_base, TOKEN)
+else:
+    API = "https://api.telegram.org/bot%s" % TOKEN
 
 session = requests.Session()
-session.headers.update({"User-Agent": "eclipse-bot/3.0"})
+session.headers.update({"User-Agent": "eclipse-bot/3.1"})
 
 # ------------------------------------------------------------- telegram -----
 
@@ -160,7 +170,7 @@ def send_doc(chat_id, path, caption="", reply_to=None):
         d["allow_sending_without_reply"] = "true"
     try:
         with open(path, "rb") as fh:
-            return session.post("%s/sendDocument" % API, data=d, timeout=120,
+            return session.post("%s/sendDocument" % API, data=d, timeout=1800,
                                 files={"document": (os.path.basename(path), fh,
                                                     "application/octet-stream")})
     except Exception as e:
@@ -571,15 +581,14 @@ def info_text(job):
         meta.append("🎞 %s" % (i.get("ext") or "?").upper())
         lines.append("  ".join(meta))
         if size > MAX_UPLOAD:
-            lines.append("⚠️ Di atas limit kirim bot (50MB) — pilih MP3, "
-                         "atau aku kirim sebagai dokumen kalau masih muat.")
+            lines.append("⚠️ Di atas 5GB — nggak bisa diunduh.")
         lines.append("\nPilih di bawah 👇")
         return "\n".join(lines)
     if i.get("_type") == "playlist" or i.get("entries"):
         ents = [e for e in (i.get("entries") or []) if e]
         title = i.get("title") or "Playlist"
         return ("📃 <b>%s</b>\n👤 %s\n🎞 %d video\n\nPilih format di bawah 👇"
-                % (esc(title), esc(i.get("uploader") or i.get("channel") or "-"), len(ents)))
+               % (esc(title), esc(i.get("uploader") or i.get("channel") or "-"), len(ents)))
     lines = ["🎬 <b>%s</b>" % esc(i.get("title") or "Video")]
     up = i.get("uploader") or i.get("channel") or i.get("uploader_id")
     if up:
@@ -600,8 +609,7 @@ def info_text(job):
             if sz and (best is None or sz > best):
                 best = sz
         if best:
-            note = " • lewat 50MB? pilih resolusi lebih kecil atau MP3"
-            lines.append("📦 maks ±%s%s" % (human(best), note if best > MAX_UPLOAD else ""))
+            lines.append("📦 maks ±%s" % human(best))
     except Exception:
         pass
     if not HAS_FFMPEG:
@@ -719,6 +727,23 @@ def direct_download(job, mode):
     return dst, size
 
 
+def split_file(path, part_size=TG_PART_SIZE):
+    """pecah file besar jadi beberapa bagian .partNN."""
+    out = []
+    idx = 0
+    with open(path, "rb") as src:
+        while True:
+            chunk = src.read(part_size)
+            if not chunk:
+                break
+            part = "%s.part%02d" % (path, idx)
+            with open(part, "wb") as dst:
+                dst.write(chunk)
+            out.append(part)
+            idx += 1
+    return out
+
+
 def worker():
     while True:
         jid, mode, height, playlist_all = Q.get()
@@ -750,12 +775,34 @@ def worker():
                 except OSError:
                     pass
             if size > MAX_UPLOAD:
-                txt = ("⚠️ <b>%s</b>\nUkurannya %s — di atas limit kirim bot (50MB).\n\n"
-                       "Coba: pilih resolusi lebih kecil, atau ambil MP3-nya." %
-                       (esc(job["title"][:120]), human(size)))
-                edit(job["chat_id"], job["message_id"], txt,
-                     {"inline_keyboard": [[{"text": "🎵 Ambil MP3",
-                                            "callback_data": "d|%s|a|0" % jid}]]})
+                edit(job["chat_id"], job["message_id"],
+                     "⚠️ File %s melebihi batas 5GB. Pilih resolusi lebih kecil." % human(size))
+            elif size > TG_PART_SIZE:
+                parts = split_file(path)
+                total = len(parts)
+                base_title = job.get("title") or "file"
+                all_ok = True
+                for i, p in enumerate(parts, 1):
+                    job["title"] = "%s (part %d/%d)" % (base_title, i, total)
+                    ok = upload(job, p, os.path.getsize(p), "doc")
+                    if not ok:
+                        all_ok = False
+                        break
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
+                job["stage"] = "done" if all_ok else "error"
+                if all_ok:
+                    try:
+                        edit(job["chat_id"], job["message_id"],
+                             "✅ <b>%s</b>\n📦 %s — terkirim %d bagian." %
+                             (esc(base_title[:120]), human(size), total))
+                    except Exception:
+                        pass
+                else:
+                    edit(job["chat_id"], job["message_id"],
+                         "❌ Gagal kirim sebagian part. Coba lagi.")
             else:
                 ok = upload(job, path, size, mode)
                 if not ok:
@@ -791,20 +838,23 @@ def upload(job, path, size, mode):
     cap = (job["title"] or os.path.basename(path))[:900]
     fname = os.path.basename(path)
     ext = os.path.splitext(path)[1].lower()
-    send_action(chat_id, "upload_video" if mode != "audio" else "upload_audio")
+    send_action(chat_id, "upload_video" if mode not in ("audio", "doc") else (
+        "upload_audio" if mode == "audio" else "upload_document"))
 
     def post(method, field, mime, extra=None):
         d = {"chat_id": chat_id, "caption": cap, "supports_streaming": "true"}
         if extra:
             d.update(extra)
         with open(path, "rb") as fh:
-            return session.post("%s/%s" % (API, method), timeout=1800, data=d,
+            return session.post("%s/%s" % (API, method), timeout=3600, data=d,
                                 files={field: (fname, fh, mime)})
 
     if mode == "audio":
         mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/opus",
                 ".ogg": "audio/ogg", ".webm": "audio/webm",
                 ".aac": "audio/aac", ".wav": "audio/wav"}.get(ext, "audio/mpeg")
+    elif mode == "doc":
+        mime = "application/octet-stream"
     else:
         mime = {"mp4": "video/mp4", "m4v": "video/mp4", "mkv": "video/x-matroska",
                 "webm": "video/webm", "mov": "video/quicktime",
@@ -812,7 +862,9 @@ def upload(job, path, size, mode):
                     ext.lstrip("."), "video/mp4")
 
     tries = []
-    if mode == "audio":
+    if mode == "doc":
+        tries = [("sendDocument", "document", "application/octet-stream", None)]
+    elif mode == "audio":
         tries.append(("sendAudio", "audio", mime,
                       {"title": cap[:60], "performer": "ECLIPSE"}))
     else:
@@ -834,8 +886,7 @@ def upload(job, path, size, mode):
             log("[upload] %s gagal: %s" % (method, last_desc))
             if "too large" in last_desc.lower():
                 edit(chat_id, job["message_id"],
-                     "⚠️ File %s terlalu besar buat dikirim bot (limit 50MB). "
-                     "Pilih resolusi lebih kecil atau MP3." % human(size))
+                     "⚠️ File %s terlalu besar (limit API). Pakai local Bot API." % human(size))
                 return False
         except Exception as e:
             last_desc = str(e)[:200]
@@ -1087,7 +1138,7 @@ def handle_message(msg):
                     edit(chat_id, note_id, "⏳ Antrean: <b>%s</b> (MP3)" % esc(job["title"][:90]))
                 else:
                     ACTIVE_PER_USER[chat_id] = ACTIVE_PER_USER.get(chat_id, 0) + 1
-                    edit(chat_id, note_id, "⬇️ <b>%s</b>\nMengunduh MP3…" % esc(job["title"][:90]))
+                    edit(chat_id, note_id, "⬇️ <b>%s</b>\nMengunduh MP3…" % esc(job["title"][:90]
                 Q.put((job["id"], "audio", 0, False))
                 return
             edit(chat_id, note_id, info_text(job), menu_keyboard(job))
@@ -1201,7 +1252,8 @@ def main():
     if not TOKEN:
         log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
         sys.exit(2)
-    log("boot | ffmpeg=%s | yt-dlp=%s | ai=%s" % (
+    log("boot | api=%s | ffmpeg=%s | yt-dlp=%s | ai=%s" % (
+        "local" if _api_base else "cloud",
         FFMPEG or "TIDAK ADA", yt_dlp.version.__version__,
         "on" if ds.ready() else "OFF"))
     me = api("getMe")
@@ -1224,9 +1276,9 @@ def main():
     tg.session = session
     tg.set_base(API)
     ftools.cleanup()
-    log("fitur aktif | admin=%s | ai=%s | router=on | extras=on" % (
+    log("fitur aktif | admin=%s | ai=%s | router=on | extras=on | max_upload=%s" % (
         ",".join(str(x) for x in sorted(security.ADMINS)) or "-",
-        "on" if ds.ready() else "OFF"))
+        "on" if ds.ready() else "OFF", human(MAX_UPLOAD)))
 
     try:
         ds.test_connection()
