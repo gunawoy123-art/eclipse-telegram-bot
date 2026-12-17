@@ -20,9 +20,26 @@ def _run(cmd: list[str], timeout: int = 30) -> str:
         return f"error: {e}"
 
 
+SAMPLES_DIR = os.environ.get("RE_SAMPLES_DIR", os.path.join(os.getcwd(), "samples"))
+
+
+def _allowed(path: str) -> bool:
+    """Cuma boleh baca file di folder samples/ (biar nggak bisa
+    `strings /root/.env` atau baca token/DB lewat bot)."""
+    try:
+        real = os.path.realpath(path)
+        base = os.path.realpath(SAMPLES_DIR)
+        return real == base or real.startswith(base + os.sep)
+    except Exception:
+        return False
+
+
 def _do(action: str, path: str) -> str:
     if not os.path.isfile(path):
         return f"file nggak ada: {path}"
+    if not _allowed(path):
+        return ("Path di luar folder `samples/`. Taruh file yang mau dianalisa "
+                f"di `{SAMPLES_DIR}` lalu pakai nama filenya saja.")
     if action == "strings":
         return _run(["strings", "-n", "5", path])
     if action == "headers":

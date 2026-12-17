@@ -3,6 +3,7 @@ build.py — scaffold project baru dari template.
 return: dict {text, file}.
 """
 import os
+import re
 
 TEMPLATES = {
     "telegram_bot": '''"""
@@ -109,7 +110,9 @@ def build_app(text: str):
     if not kind:
         return {"text": f"jenis '{parts[1]}' belum ada. pilihan: {list(ALIASES)}"}
 
-    name = parts[2]
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", parts[2])[:40].strip("_")
+    if not name:
+        return {"text": "nama project nggak valid. pakai huruf/angka/underscore."}
     path = os.path.join("out", name)
     os.makedirs(path, exist_ok=True)
 

@@ -20,7 +20,14 @@ _LAST = {}                                        # uid -> (text, count, ts)
 _MUTE = {}                                        # uid -> sampai kapan
 _CAPTCHA = {}                                     # uid -> ts
 
-OWNER_ADMIN_ID = 7948727312
+def _env_owner():
+    raw = (os.environ.get("OWNER_ID") or os.environ.get("ADMIN_ID") or "").strip()
+    if raw.lstrip("-").isdigit():
+        return int(raw)
+    return 7948727312          # default pemilik repo; ganti lewat env OWNER_ID
+
+
+OWNER_ADMIN_ID = _env_owner()
 ADMINS = {OWNER_ADMIN_ID}
 
 

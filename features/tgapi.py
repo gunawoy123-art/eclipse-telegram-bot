@@ -211,6 +211,62 @@ class _TG:
         base_data["document"] = path
         return self.post("sendDocument", **base_data)
 
+    # ---------------- unduh file dari Telegram ----------------
+
+    def e(self, s):
+        """Escape HTML — dipakai menu.py (tg.e)."""
+        from html import escape
+        return escape(str(s or ""), quote=False)
+
+    def file_url(self, file_path: str) -> str:
+        """URL unduh file. Dihitung dari base, jadi ikut server Bot API lokal."""
+        root, _, tok = (self.base or "").rpartition("/bot")
+        if not root:
+            root, tok = "https://api.telegram.org", ""
+        return "%s/file/bot%s/%s" % (root, tok, (file_path or "").lstrip("/"))
+
+    def fetch_file(self, file_id, timeout=20):
+        """Unduh file yang dikirim user → (path, error).
+
+        Mendukung Bot API lokal mode --local: di mode itu getFile
+        mengembalikan path absolut di disk, jadi file disalin langsung
+        (tidak lewat HTTP yang memang tidak melayani file besar).
+        """
+        import os
+        import uuid
+        import shutil
+        import tempfile
+        try:
+            info = self.post("getFile", file_id=file_id, timeout=int(timeout))
+        except Exception as exc:
+            return None, "gagal minta lokasi file: %s" % str(exc)[:120]
+        fp = (info or {}).get("file_path")
+        if not fp:
+            return None, "file tidak ditemukan di server Telegram"
+        dest_dir = os.environ.get("TG_FILE_DIR") or os.path.join(
+            tempfile.gettempdir(), "eclipse-files")
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+        except OSError:
+            pass
+        dest = os.path.join(dest_dir, "%s_%s" % (
+            uuid.uuid4().hex[:8], os.path.basename(fp) or "file"))
+        try:
+            if os.path.isabs(fp) and os.path.exists(fp):
+                shutil.copyfile(fp, dest)
+                return dest, ""
+            r = self.session.get(self.file_url(fp), timeout=max(60, int(timeout) * 10),
+                                 stream=True)
+            if r.status_code != 200:
+                return None, "HTTP %s saat mengunduh" % r.status_code
+            with open(dest, "wb") as fh:
+                for chunk in r.iter_content(256 * 1024):
+                    if chunk:
+                        fh.write(chunk)
+            return dest, ""
+        except Exception as exc:
+            return None, str(exc)[:150]
+
     # ---------------- say / edit / delete / callback ----------------
 
     def say(self, chat_id, text, kb=None, reply_to=None):

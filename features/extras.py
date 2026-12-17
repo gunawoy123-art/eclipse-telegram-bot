@@ -136,18 +136,31 @@ def handle_doc_command(text: str, uid=None) -> str | None:
 RUN_TIMEOUT = 8
 
 
+RUN_ALLOW = os.environ.get("RUN_ALLOW", "0").strip().lower() in ("1", "true", "yes")
+
+
+def _safe_env():
+    """Jangan wariskan env bot ke kode yang dijalankan user.
+    Tanpa ini, `print(os.environ)` = token bot & API key bocor ke siapa pun."""
+    keep = ("PATH", "LANG", "LC_ALL", "TZ", "HOME", "TMPDIR")
+    return {k: os.environ[k] for k in keep if k in os.environ}
+
+
 def run_python(code: str) -> str:
     if not code or not code.strip():
         return "kode kosong."
+    if not RUN_ALLOW:
+        return ("Fitur /run dimatikan demi keamanan server.\n"
+                "Kalau kamu pemilik bot dan memang butuh, set env RUN_ALLOW=1.")
     ts = str(int(time.time()))
     path = os.path.join(RUN_DIR, f"snippet_{ts}.py")
     with open(path, "w", encoding="utf-8") as f:
         f.write(code)
     try:
         r = subprocess.run(
-            ["python3", path],
+            ["python3", "-I", path],
             capture_output=True, text=True, timeout=RUN_TIMEOUT,
-            cwd=RUN_DIR,
+            cwd=RUN_DIR, env=_safe_env(),
         )
         out = (r.stdout or "")[:2500]
         err = (r.stderr or "")[:1000]
@@ -168,10 +181,17 @@ def run_python(code: str) -> str:
             pass
 
 
-def handle_code_command(text: str):
+def handle_code_command(text: str, uid=None):
     low = text.strip()
     if not low.startswith("/run "):
         return None
+    if uid is not None:
+        try:
+            from features import security as _sec
+            if not _sec.is_admin(uid):
+                return "Perintah /run khusus admin."
+        except Exception:
+            pass
     code = low[5:].strip()
     if not code:
         return "format: `/run <kode python>`\ncontoh: `/run print(2+2)`"

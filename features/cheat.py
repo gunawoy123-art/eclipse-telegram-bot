@@ -15,7 +15,20 @@ def scan_pattern(data: bytes, pattern: str):
     return [m.start() for m in re.finditer(rx, data, re.DOTALL)]
 
 
+MAX_SCAN_BYTES = 64 * 1024 * 1024
+_BLOCKED = ("token.txt", ".env", ".session", "bot.db", "cookies.txt",
+            "ai_key.txt", "admins.txt", "id_rsa", "credentials")
+
+
 def scan_file(path: str, pattern: str):
+    """Scan file user. Dibatasi: maks 64MB (biar server nggak OOM) dan
+    file rahasia bot nggak boleh dibaca."""
+    low = os.path.basename(path).lower()
+    if any(b in low for b in _BLOCKED) or "/data/" in path.replace("\\", "/"):
+        raise RuntimeError("file itu nggak boleh discan")
+    size = os.path.getsize(path)
+    if size > MAX_SCAN_BYTES:
+        raise RuntimeError("file terlalu besar untuk discan (maks 64MB)")
     with open(path, "rb") as f:
         return scan_pattern(f.read(), pattern)
 
