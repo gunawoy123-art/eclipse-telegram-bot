@@ -75,7 +75,6 @@ def _ai_limits(uid):
 def kb_home(uid):
     # Tata letak kategori V3, callback diarahkan ke fitur V5 yang sudah ada.
     rows = [
-        [_btn("🔧 Crack/RE", "a|crkmenu"), _btn("🎨 Kreatif", "m|creative")],
         [_btn("🤖 AI", "m|ai"), _btn("📥 Downloader", "m|dl")],
         [_btn("🌐 Internet", "m|internet"), _btn("🎮 Game", "m|game")],
         [_btn("🛠️ Tools", "m|tools"), _btn("🎨 Kreatif", "m|creative")],
