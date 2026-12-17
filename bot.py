@@ -1067,7 +1067,7 @@ def handle_message(msg):
             return
 
     if text.startswith("/run "):
-               res = extras.handle_code_command(text)
+        res = extras.handle_code_command(text)
         if res:
             send(chat_id, res, reply_to=mid)
             return
