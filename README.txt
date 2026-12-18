@@ -1,6 +1,11 @@
 BOT SERBA-BISA TELEGRAM (downloader + tools + AI + kreatif)
 ===========================================================
 
+>>> KALAU API_ID/API_HASH SUDAH DIISI TAPI VIDEO MASIH DIPOTONG,
+    BACA: DIAGNOSA-API-ID.md  (kirim /diag ke bot, penyebabnya langsung kelihatan)
+    Ringkas: penyebab paling umum = build masih Nixpacks (bukan Dockerfile),
+    atau ada 2 instance bot jalan dengan token yang sama.
+
 FITUR BARU (v2)
 - Menu tombol lengkap: Tools, Kreatif, AI Tools, Premium, Downloader, Keamanan
 - Tools: generator password, QR code, shortlink, kalkulator, konversi teks

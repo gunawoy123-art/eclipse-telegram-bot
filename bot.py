@@ -186,6 +186,68 @@ MAX_UPLOAD = max(5, _limit_mb) * 1024 * 1024
 # batas satu potongan (HANYA dipakai kalau AUTO_SPLIT=1 dinyalakan manual)
 SINGLE_LIMIT = max(20, min(MAX_UPLOAD // (1024 * 1024) - 2, 1950)) * 1024 * 1024
 
+# ------------------------------------------------------- server Bot API lokal --
+# telegram-bot-api --local menaikkan batas kirim jadi 2000 MB dalam SATU file.
+# Bot ini MENYALAKAN + MENGAWASI server itu SENDIRI (tidak lagi bergantung pada
+# entrypoint.sh / CMD image), jadi tetap nyala walaupun Start Command di hosting
+# diubah jadi "python3 bot.py".
+
+
+def _clean_env(*names):
+    for n in names:
+        v = os.environ.get(n)
+        if v is None:
+            continue
+        v = str(v).strip().strip('"').strip("'").strip()
+        if v.lower() in ("", "none", "null", "-", "kosong", "false"):
+            continue
+        return v
+    return ""
+
+
+API_ID = _clean_env("API_ID", "TELEGRAM_API_ID", "TG_API_ID")
+API_HASH_KEY = _clean_env("API_HASH", "TELEGRAM_API_HASH", "TG_API_HASH")
+BOTAPI_PORT = _env_int("BOTAPI_PORT", 8081)
+BOTAPI_DIR = (_clean_env("BOTAPI_DIR", "TELEGRAM_BOT_API_DIR")
+              or os.path.join(BASE, "botapi"))
+BOTAPI_TMP = _clean_env("BOTAPI_TMP") or "/tmp/botapi-tmp"
+BOTAPI_LOG = _clean_env("BOTAPI_LOG") or "/tmp/telegram-bot-api.log"
+
+BOTAPI_BIN = ""
+for _cand in (_clean_env("BOTAPI_BIN"), "/usr/local/bin/telegram-bot-api",
+              "/usr/bin/telegram-bot-api", "/app/telegram-bot-api"):
+    if _cand and os.path.isfile(_cand) and os.access(_cand, os.X_OK):
+        BOTAPI_BIN = _cand
+        break
+if not BOTAPI_BIN:
+    BOTAPI_BIN = shutil.which("telegram-bot-api") or ""
+
+BOTAPI = {
+    "state": "idle",      # idle | ready | failed | off
+    "proc": None,
+    "reason": "",
+    "mode": "resmi",
+}
+CONFLICT = {"n": 0, "last_notice": 0.0}
+BOOT = {"entrypoint": _clean_env("ECLIPSE_ENTRYPOINT") or "-", "when": time.time()}
+
+
+def _notice_once(key_flag, text, cooldown=1800):
+    """Kirim peringatan ke admin, maksimal sekali per cooldown (biar tidak spam)."""
+    now = time.time()
+    if now - (CONFLICT.get(key_flag) or 0) < cooldown:
+        return
+    CONFLICT[key_flag] = now
+    try:
+        targets = sorted(security.ADMINS)
+    except Exception:
+        targets = []
+    for a in targets[:2]:
+        try:
+            send(a, text)
+        except Exception:
+            pass
+
 LAST_API_ERROR = {"status": 0, "code": 0, "desc": "", "body": ""}
 LAST_UPLOAD_TOOBIG = {"hit": False}
 
@@ -217,6 +279,11 @@ def api(method, timeout=90, **params):
             desc = str(j.get("description") or "")
             code = j.get("error_code") or 0
             LAST_API_ERROR.update(status=r.status_code, code=code, desc=desc, body=body)
+            low = desc.lower()
+            # "message is not modified" = kita kirim teks/ tombol yang sama persis.
+            # Bukan error, cuma tidak ada perubahan → anggap sukses, jangan spam log.
+            if code == 400 and "message is not modified" in low:
+                return True
             if code == 429 or "Too Many Requests" in desc:
                 wait = int((j.get("parameters") or {}).get("retry_after", 3) or 3)
                 time.sleep(min(wait, 30))
@@ -272,6 +339,231 @@ def send_doc(chat_id, path, caption="", reply_to=None):
 def answer_cb(cb_id, text="", alert=False):
     api("answerCallbackQuery", callback_query_id=cb_id, text=text[:190],
         show_alert="true" if alert else "false")
+
+
+def _port_open(port, host="127.0.0.1", timeout=1.5):
+    import socket
+    s = socket.socket()
+    s.settimeout(timeout)
+    try:
+        return s.connect_ex((host, int(port))) == 0
+    except Exception:
+        return False
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+def _botapi_ping(port=None):
+    """Server lokal benar-benar melayani token kita? (bukan cuma port kebuka)"""
+    port = port or BOTAPI_PORT
+    try:
+        r = session.get("http://127.0.0.1:%d/bot%s/getMe" % (port, TOKEN), timeout=8)
+        return r.status_code < 500
+    except Exception:
+        return False
+
+
+def _botapi_log_tail(n=5):
+    out = []
+    for p in (BOTAPI_LOG, BOTAPI_LOG + ".out"):
+        try:
+            with open(p, "r", errors="ignore") as fh:
+                lines = [l.strip() for l in fh.read().splitlines() if l.strip()]
+            out = lines[-n:]
+            if out:
+                return out
+        except Exception:
+            continue
+    return out
+
+
+def _use_api_root(root):
+    """Pindah server Bot API (resmi <-> lokal) saat bot sedang jalan."""
+    global API, API_ROOT, FILE_API, LOCAL_API, MAX_UPLOAD, SINGLE_LIMIT
+    root = (root or "").rstrip("/")
+    API_ROOT = root
+    API = "%s/bot%s" % (root, TOKEN)
+    FILE_API = "%s/file/bot%s" % (root, TOKEN)
+    LOCAL_API = bool(re.search(
+        r"(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0"
+        r"|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+        r"|192\.168\.\d{1,3}\.\d{1,3}"
+        r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})", root))
+    mb = _env_int("UPLOAD_LIMIT_MB", 2000 if LOCAL_API else 49)
+    if not LOCAL_API and mb > 50:
+        mb = 50
+    MAX_UPLOAD = max(5, mb) * 1024 * 1024
+    SINGLE_LIMIT = max(20, min(MAX_UPLOAD // (1024 * 1024) - 2, 1950)) * 1024 * 1024
+    BOTAPI["mode"] = "lokal" if LOCAL_API else "resmi"
+    try:
+        tg.set_base(API)
+    except Exception:
+        pass
+    return LOCAL_API
+
+
+def _start_local_botapi(wait=90):
+    """Nyalakan / pakai server Bot API lokal. Return (ok, keterangan)."""
+    if LOCAL_API and _botapi_ping():
+        BOTAPI.update(state="ready", reason="server lokal sudah melayani")
+        return True, BOTAPI["reason"]
+
+    if not API_ID or not API_HASH_KEY:
+        BOTAPI.update(state="off", reason="API_ID/API_HASH tidak ada di container ini")
+        return False, BOTAPI["reason"]
+
+    if not str(API_ID).isdigit():
+        BOTAPI.update(state="failed",
+                      reason="API_ID bukan angka (isinya: %s…)" % str(API_ID)[:4])
+        return False, BOTAPI["reason"]
+
+    if not BOTAPI_BIN:
+        BOTAPI.update(state="failed",
+                      reason="biner telegram-bot-api tidak ada di image "
+                             "(build masih lewat Nixpacks, bukan Dockerfile)")
+        return False, BOTAPI["reason"]
+
+    # sudah ada server lokal jalan di port itu (dari entrypoint) → pakai saja
+    if _port_open(BOTAPI_PORT) and _botapi_ping():
+        BOTAPI.update(state="ready", reason="pakai server lokal yang sudah jalan")
+        _use_api_root("http://127.0.0.1:%d" % BOTAPI_PORT)
+        return True, BOTAPI["reason"]
+
+    for d in (BOTAPI_DIR, BOTAPI_TMP, os.path.dirname(BOTAPI_LOG) or "/tmp"):
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception:
+            pass
+
+    cmd = [BOTAPI_BIN,
+           "--api-id=%s" % API_ID,
+           "--api-hash=%s" % API_HASH_KEY,
+           "--local",
+           "--http-port=%d" % BOTAPI_PORT,
+           "--dir=%s" % BOTAPI_DIR,
+           "--temp-dir=%s" % BOTAPI_TMP,
+           "--log=%s" % BOTAPI_LOG]
+    log("[botapi] menyalakan server Bot API lokal di 127.0.0.1:%d" % BOTAPI_PORT)
+    try:
+        out = open(BOTAPI_LOG + ".out", "ab")
+        proc = subprocess.Popen(cmd, stdout=out, stderr=out,
+                                start_new_session=True, close_fds=True)
+        BOTAPI["proc"] = proc
+    except Exception as e:
+        BOTAPI.update(state="failed", reason="gagal menjalankan %s: %s"
+                      % (os.path.basename(BOTAPI_BIN), str(e)[:120]))
+        return False, BOTAPI["reason"]
+
+    deadline = time.time() + max(10, int(wait))
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            tail = " | ".join(_botapi_log_tail(4))[:400]
+            BOTAPI.update(state="failed",
+                          reason="server lokal berhenti sendiri — %s"
+                                 % (tail or "tanpa pesan (API_ID/API_HASH salah?)"))
+            return False, BOTAPI["reason"]
+        if _port_open(BOTAPI_PORT) and _botapi_ping():
+            BOTAPI.update(state="ready", reason="server lokal siap di port %d" % BOTAPI_PORT)
+            _use_api_root("http://127.0.0.1:%d" % BOTAPI_PORT)
+            return True, BOTAPI["reason"]
+        time.sleep(1)
+
+    BOTAPI.update(state="failed",
+                  reason="server lokal belum merespons dalam %d detik" % int(wait))
+    return False, BOTAPI["reason"]
+
+
+def _limit_reason():
+    """Alasan singkat kenapa batas kirim masih 50 MB (dipakai di pesan + /diag)."""
+    if LOCAL_API:
+        return "server Bot API lokal aktif"
+    if not API_ID or not API_HASH_KEY:
+        return "API_ID/API_HASH belum terlihat di container"
+    if not BOTAPI_BIN:
+        return "image tidak berisi telegram-bot-api (build masih Nixpacks)"
+    if BOTAPI.get("reason"):
+        return BOTAPI["reason"]
+    return "server lokal belum siap"
+
+
+def botapi_watchdog():
+    """Kalau server lokal mati / telat siap, coba hidupkan lagi otomatis.
+
+    Dulu: sekali gagal dalam 60 detik → selamanya balik ke 50 MB sampai redeploy.
+    Sekarang: dicoba terus, dan begitu siap batas kirim langsung naik lagi.
+    """
+    misses = 0
+    while True:
+        time.sleep(40)
+        try:
+            if LOCAL_API:
+                if _port_open(BOTAPI_PORT) and _botapi_ping():
+                    misses = 0
+                    continue
+                misses += 1
+                proc = BOTAPI.get("proc")
+                dead = (proc is not None and proc.poll() is not None) or misses >= 5
+                if not dead:
+                    continue
+                log("[botapi] server lokal hilang — kembali ke api.telegram.org sementara")
+                _use_api_root("https://api.telegram.org")
+                BOTAPI["state"] = "failed"
+                ok, why = _start_local_botapi(wait=60)
+                BOTAPI["state"] = "ready" if ok else "failed"
+                BOTAPI["reason"] = why
+                log("[botapi] %s | %s" % ("pulih" if ok else "masih gagal", why))
+                if ok:
+                    _notice_once("watchdog", "✅ Server Bot API lokal pulih — batas kirim "
+                                 "kembali %s satu file." % human(MAX_UPLOAD))
+                else:
+                    _notice_once("watchdog_fail",
+                                 "⚠️ Server Bot API lokal gagal nyala: %s\n"
+                                 "Kirim /diag untuk detail." % why)
+                misses = 0
+            elif API_ID and API_HASH_KEY:
+                ok, why = _start_local_botapi(wait=60)
+                BOTAPI["state"] = "ready" if ok else "failed"
+                BOTAPI["reason"] = why
+                if ok:
+                    log("[botapi] server lokal aktif belakangan | batas %s" % human(MAX_UPLOAD))
+                    _notice_once("watchdog_up", "✅ Server Bot API lokal aktif — batas kirim "
+                                 "sekarang %s satu file, video tidak dipecah lagi."
+                                 % human(MAX_UPLOAD))
+        except Exception:
+            log("[botapi-watch] %s" % traceback.format_exc()[:200])
+
+
+def diag_text(html_out=True):
+    """Ringkasan kenapa begini-begitu. Dipakai /diag dan endpoint /status."""
+    tail = _botapi_log_tail(3)
+    rows = [
+        ("mode", "LOKAL (tanpa pecah)" if LOCAL_API else "resmi (maks 50 MB)"),
+        ("batas_kirim", human(MAX_UPLOAD)),
+        ("api_base", API_ROOT),
+        ("api_id", ("ada (%d digit)" % len(API_ID)) if API_ID else "TIDAK ADA"),
+        ("api_hash", ("ada (%d karakter)" % len(API_HASH_KEY)) if API_HASH_KEY else "TIDAK ADA"),
+        ("binari_botapi", BOTAPI_BIN or "TIDAK ADA di image"),
+        ("server_lokal", "%s (port %d %s)" % (
+            BOTAPI.get("state"), BOTAPI_PORT,
+            "kebuka" if _port_open(BOTAPI_PORT) else "tertutup")),
+        ("alasan", _limit_reason()),
+        ("ffmpeg", "ada" if HAS_FFMPEG else "TIDAK ADA"),
+        ("start_dari", "entrypoint.sh" if BOOT["entrypoint"] != "-" else "CMD/start command langsung"),
+        ("konflik_polling", str(CONFLICT["n"])),
+        ("uptime", hms(int(time.time() - BOOT["when"]))),
+    ]
+    if tail:
+        rows.append(("log_botapi", " | ".join(tail)[:300]))
+    if html_out:
+        body = "\n".join("<b>%s:</b> <code>%s</code>" % (k, esc(v)) for k, v in rows)
+        return "🩺 <b>DIAGNOSA ECLIPSE</b>\n" + body + (
+            "\n\n<i>Kalau mode=resmi padahal API_ID/API_HASH sudah diisi: "
+            "pastikan Builder = Dockerfile (bukan Nixpacks) dan cuma 1 instance "
+            "jalan dengan token ini.</i>")
+    return dict(rows)
 
 
 def log(msg):
@@ -672,8 +964,9 @@ def info_text(job):
         meta.append("🎞 %s" % (i.get("ext") or "?").upper())
         lines.append("  ".join(meta))
         if size > MAX_UPLOAD:
-            lines.append("📦 Di atas limit sekali-kirim (%s) — aku pecah otomatis "
-                         "jadi beberapa bagian, atau pilih MP3." % human(MAX_UPLOAD))
+            lines.append("📦 Di atas batas sekali-kirim (%s) — nanti aku kecilkan "
+                         "jadi SATU file utuh (tidak dipecah), atau pilih MP3."
+                         % human(MAX_UPLOAD))
         lines.append("\nPilih di bawah 👇")
         return "\n".join(lines)
     if i.get("_type") == "playlist" or i.get("entries"):
@@ -1291,17 +1584,41 @@ def deliver(job, path, size, mode, jid=None):
     rows.append([{"text": "📄 Kirim sebagai dokumen",
                   "callback_data": "d|%s|d|0" % (jid or job["id"])}])
     edit(chat_id, mid,
-         "⚠️ <b>%s</b>\nUkuran %s — Bot API resmi Telegram menolak file di atas %s, "
-         "jadi tidak mungkin dikirim utuh lewat server biasa.\n\n"
-         "<b>Biar keluar UTUH satu file (sampai 2 GB):</b>\n"
-         "1. Buka my.telegram.org → <i>API development tools</i> → salin "
-         "<b>api_id</b> &amp; <b>api_hash</b>\n"
-         "2. Railway → Variables → tambah <code>API_ID</code> dan <code>API_HASH</code>\n"
-         "3. Redeploy. Setelah itu video 1–2 GB terkirim utuh, tidak dipecah lagi.\n\n"
+         "⚠️ <b>%s</b>\nUkuran %s, batas kirim sekarang <b>%s</b> "
+         "(mode: %s).\n\n"
+         "<b>Penyebab paling mungkin:</b> %s\n\n"
+         "<b>Yang perlu dibenerin:</b>\n%s\n\n"
          "Sementara ini pilih salah satu 👇"
-         % (esc(title[:120]), human(size), human(MAX_UPLOAD)),
+         % (esc(title[:120]), human(size), human(MAX_UPLOAD),
+            "server Bot API lokal" if LOCAL_API else "server resmi Telegram",
+            esc(_limit_reason()), _fix_steps()),
          {"inline_keyboard": rows})
     return False
+
+
+def _fix_steps():
+    """Langkah perbaikan yang DISESUAIKAN dengan kondisi nyata di container."""
+    if not API_ID or not API_HASH_KEY:
+        return ("1. my.telegram.org → <i>API development tools</i> → salin "
+                "api_id &amp; api_hash\n"
+                "2. Variables service INI → tambah <code>API_ID</code> + "
+                "<code>API_HASH</code>\n"
+                "3. Redeploy")
+    if not BOTAPI_BIN:
+        return ("1. Biner telegram-bot-api tidak ada di image → build masih lewat "
+                "Nixpacks\n"
+                "2. Settings → Build → Builder = <b>Dockerfile</b> (file Dockerfile "
+                "sudah ada di project)\n"
+                "3. Redeploy, lalu kirim /diag — harus muncul "
+                "<code>binari_botapi: /usr/local/bin/…</code>")
+    if BOTAPI.get("state") == "failed":
+        return ("1. API_ID/API_HASH sudah terpasang, tapi server lokal gagal nyala\n"
+                "2. Cek <code>/diag</code> baris <b>alasan</b> + <b>log_botapi</b> "
+                "(biasanya API_ID/API_HASH salah, atau container kehabisan RAM)\n"
+                "3. Pastikan hanya 1 instance jalan, lalu redeploy")
+    return ("1. Kirim <code>/diag</code> — lihat baris <b>server_lokal</b>\n"
+            "2. Kalau <i>tertutup</i>, tunggu ±1 menit (watchdog menyalakannya lagi)\n"
+            "3. Masih gagal → redeploy dengan Builder = Dockerfile")
 
 
 def send_action(chat_id, action):
@@ -1403,6 +1720,14 @@ def handle_message(msg):
                 send(chat_id, "⏳ Sabar ya, %d detik lagi." % left)
         else:
             send(chat_id, "⚠️ Terlalu banyak pesan sekaligus. Tunggu sebentar ya.")
+        return
+
+    _cmd = (text.split()[0] if text else "").split("@")[0].lower()
+    if _cmd in ("/diag", "/status", "/cek"):
+        if uid not in security.ADMINS:
+            send(chat_id, "Perintah ini khusus admin (OWNER_ID).")
+            return
+        send(chat_id, diag_text(), reply_to=mid)
         return
 
     if msg.get("document"):
@@ -1686,7 +2011,8 @@ def cleanup_old_dirs():
 def start_health_server():
     """Kalau di-deploy sebagai Web Service (Railway/Render/Koyeb), platform
     mengharuskan ada port yang listen. Tanpa ini service dianggap mati.
-    Di mode Worker port ini tidak dipakai, jadi aman."""
+    Bonus: /status dan /diag menampilkan kondisi server Bot API lokal sebagai
+    JSON — bisa dibuka dari browser, tidak perlu lihat log."""
     port = _env_int("PORT", 0)
     if not port:
         return
@@ -1695,17 +2021,31 @@ def start_health_server():
 
         class _H(BaseHTTPRequestHandler):
             def do_GET(self):
+                path = (self.path or "/").split("?")[0].rstrip("/") or "/"
+                if path in ("/status", "/diag", "/health"):
+                    try:
+                        data = json.dumps(diag_text(html_out=False),
+                                          ensure_ascii=False, indent=2).encode()
+                        ctype = "application/json; charset=utf-8"
+                    except Exception as e:
+                        data = json.dumps({"error": str(e)[:200]}).encode()
+                        ctype = "application/json"
+                else:
+                    data = (b"ECLIPSE bot alive\n"
+                            b"cek status: /status\n")
+                    ctype = "text/plain; charset=utf-8"
                 self.send_response(200)
-                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(b"ECLIPSE bot alive")
+                self.wfile.write(data)
 
             def log_message(self, *a):
                 pass
 
         srv = ThreadingHTTPServer(("0.0.0.0", port), _H)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        log("health server di port %d (biar platform tidak menganggap mati)" % port)
+        log("health server di port %d (status: /status)" % port)
     except Exception as e:
         log("[health] gagal buka port %d: %s" % (port, str(e)[:120]))
 
@@ -1749,39 +2089,41 @@ def main():
     if not LOCAL_API and _env_int("UPLOAD_LIMIT_MB", 0) > 50:
         log("[warn] UPLOAD_LIMIT_MB > 50 tanpa Bot API lokal — diturunkan ke 50MB "
             "(batas keras Telegram). Pakai server Bot API lokal kalau mau 2GB.")
+
+    start_health_server()
+
+    # ---- server Bot API lokal: dinyalakan & diawasi DARI SINI --------------
+    # Tidak lagi bergantung pada entrypoint.sh / CMD image. Jadi walaupun
+    # Start Command di hosting diganti "python3 bot.py", mode tanpa-pecah
+    # tetap nyala.
+    log("[boot] start dari %s | API_ID %s | API_HASH %s | binari %s"
+        % ("entrypoint.sh" if BOOT["entrypoint"] != "-" else "start command langsung",
+           "ADA" if API_ID else "KOSONG", "ADA" if API_HASH_KEY else "KOSONG",
+           BOTAPI_BIN or "TIDAK ADA"))
+    if API_ID and API_HASH_KEY:
+        ok, why = _start_local_botapi(wait=_env_int("BOTAPI_WAIT", 150))
+        log("[botapi] %s | %s" % ("SIAP" if ok else "GAGAL", why))
+        if not ok:
+            log("[botapi] karena itu batas kirim sementara %s. Kirim /diag untuk detail."
+                % human(50 * 1024 * 1024))
+    else:
+        log("[botapi] API_ID/API_HASH tidak terlihat — batas kirim %s. "
+            "Isi keduanya di Variables (service yang SAMA), lalu redeploy."
+            % human(49 * 1024 * 1024))
+
+    if _api_raw and not LOCAL_API:
+        # env TELEGRAM_API_BASE menunjuk lokal tapi server tidak siap → pakai resmi
+        log("[botapi] base lokal tidak merespons — sementara pakai api.telegram.org")
+        _use_api_root("https://api.telegram.org")
+
     if LOCAL_API:
         log("mode TANPA PECAH aktif | Bot API lokal %s | batas kirim %s satu file"
             % (API_ROOT, human(MAX_UPLOAD)))
     else:
-        log("[info] Bot API resmi (batas %s/file). Video di atas itu tidak bisa "
-            "dikirim utuh — isi API_ID & API_HASH supaya server Bot API lokal nyala."
-            % human(MAX_UPLOAD))
+        log("[info] Bot API resmi (batas %s/file) — penyebab: %s"
+            % (human(MAX_UPLOAD), _limit_reason()))
 
-    start_health_server()
-
-    # Server Bot API lokal kadang butuh beberapa detik sebelum siap. Jangan
-    # biarkan bot mati karena itu — tunggu sebentar, kalau tetap tidak ada
-    # baru pakai server resmi (dengan batas 50MB) supaya bot tetap hidup.
-    if _api_raw and LOCAL_API:
-        _ready = False
-        for _ in range(30):
-            try:
-                if session.get("%s/getMe" % API, timeout=10).status_code < 500:
-                    _ready = True
-                    break
-            except Exception:
-                pass
-            time.sleep(2)
-        if not _ready:
-            log("[warn] server Bot API lokal belum merespons dalam 60 detik — "
-                "sementara pakai api.telegram.org (upload maks 50MB, video besar "
-                "belum bisa utuh sampai server lokal siap).")
-            API_ROOT = "https://api.telegram.org"
-            API = "%s/bot%s" % (API_ROOT, TOKEN)
-            FILE_API = "%s/file/bot%s" % (API_ROOT, TOKEN)
-            LOCAL_API = False
-            MAX_UPLOAD = 50 * 1024 * 1024
-            SINGLE_LIMIT = 48 * 1024 * 1024
+    threading.Thread(target=botapi_watchdog, daemon=True).start()
 
     me = api("getMe")
     if not me:
@@ -1802,6 +2144,19 @@ def main():
                 "untuk lihat HTTP status + isi respons mentahnya.")
         sys.exit(3)
     log("start as @%s | ffmpeg=%s" % (me.get("username"), HAS_FFMPEG))
+
+    # Laporan status sekali ke admin tiap boot — biar tidak perlu tebak-tebakan
+    # lagi soal "API_ID sudah diisi tapi masih 50 MB".
+    try:
+        head = ("✅ <b>Boot OK</b> sebagai @%s\n"
+                "Mode: <b>%s</b>\nBatas kirim: <b>%s</b>\n%s"
+                % (me.get("username"), "TANPA PECAH (server lokal)" if LOCAL_API
+                   else "resmi (maks 50 MB)", human(MAX_UPLOAD),
+                   "" if LOCAL_API else "Penyebab: %s\n" % esc(_limit_reason())))
+        for a in sorted(security.ADMINS)[:2]:
+            send(a, head + "\nKirim /diag kapan pun untuk cek status lengkap.")
+    except Exception:
+        pass
 
     register_commands()
 
@@ -1845,7 +2200,21 @@ def main():
                 time.sleep(3)
                 continue
             if not j.get("ok"):
-                log("[poll] %s" % str(j.get("description"))[:160])
+                desc = str(j.get("description") or "")
+                CONFLICT["n"] += 1
+                if "Conflict" in desc or "terminated by other" in desc:
+                    log("[poll] KONFLIK: ada instance LAIN memakai token yang sama "
+                        "(update Telegram diperebutkan). Sisakan 1 service / 1 replica. "
+                        "terjadi %d kali" % CONFLICT["n"])
+                    _notice_once(
+                        "notice",
+                        "⚠️ <b>Ada 2 instance bot jalan dengan token yang sama.</b>\n"
+                        "Telegram cuma mengirim update ke salah satu, jadi sebagian "
+                        "permintaan dilayani instance LAMA (yang masih batas 50 MB).\n"
+                        "→ Stop/hapus service atau deployment lama, sisakan satu yang "
+                        "paling baru. Ini sebabnya hasilnya kadang beda-beda.")
+                else:
+                    log("[poll] %s" % desc[:160])
                 time.sleep(5)
                 continue
             for u in j.get("result", []):

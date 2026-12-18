@@ -1,0 +1,16 @@
+# ============================================================================
+# Railway: PAKSA pakai Dockerfile.
+#
+# Kenapa penting: server Bot API lokal cuma ada di image Dockerfile.
+# Kalau Railway build pakai Nixpacks, binernya tidak ikut → batas kirim
+# balik ke 50 MB dan video besar tidak bisa utuh.
+#
+# File ini menimpa setting di dashboard (config as code).
+# ============================================================================
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

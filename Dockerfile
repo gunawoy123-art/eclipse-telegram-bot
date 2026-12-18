@@ -27,10 +27,10 @@ RUN git clone --depth 1 --recursive --shallow-submodules \
         https://github.com/tdlib/telegram-bot-api.git /src
 
 RUN cd /src \
- && mkdir build \
+ && mkdir -p build \
  && cd build \
  && cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local .. \
- && cmake --build . --target install -j"$(nproc)"
+ && cmake --build . --target install -j4
 
 # ---------- tahap 2: aplikasi bot ------------------------------------------
 FROM python:3.11-slim
