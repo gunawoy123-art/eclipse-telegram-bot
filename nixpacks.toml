@@ -1,11 +1,14 @@
-# Dipakai Railway/Render HANYA kalau tidak memakai Dockerfile.
-#
-# Catatan penting: cara ini TIDAK bisa menyalakan server Bot API lokal,
-# jadi upload tetap dibatasi 50 MB per file (video besar tidak bisa utuh).
-# Untuk video besar yang keluar UTUH tanpa dipecah, pakai Dockerfile
-# (sudah disertakan) — di sana server Bot API lokal ikut jalan otomatis.
 [phases.setup]
-aptPkgs = ["ffmpeg"]
+aptPkgs = ["ffmpeg", "curl", "unzip"]
+
+[phases.install]
+cmds = [
+  "pip install --upgrade pip",
+  "pip install -r requirements.txt",
+  "curl -fsSL https://deno.land/install.sh | sh",
+  "export PATH=\"$HOME/.deno/bin:$PATH\"",
+  "deno --version"
+]
 
 [start]
 cmd = "python3 bot.py"
