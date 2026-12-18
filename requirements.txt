@@ -1,6 +1,8 @@
 # Inti bot — HTTP ke Bot API, downloader, media tools
 requests>=2.31
-yt-dlp>=2025.1.1
+yt-dlp>=2026.12.12
+yt-dlp-ejs
+bgutil-ytdlp-pot-provider
 
 # Media & dokumen
 imageio-ffmpeg>=0.5.1
