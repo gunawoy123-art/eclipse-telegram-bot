@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 ECLIPSE Telegram bot
-- media downloader (yt-dlp) — support YouTube + Deno JS runtime + PO token
+- media downloader (yt-dlp) — YouTube JS runtime (deno/node) + fallback format + adaptive upload limit
 - tool router: cheat / crack / build / re
 - AI: OVH / LLM7 / Pollinations / AI Horde / DDG / DeepSeek / Groq
 - extras: /search, /doc, /run
@@ -50,6 +50,7 @@ os.makedirs(DL_DIR, exist_ok=True)
 
 WORKERS = 2
 MAX_PENDING_PER_USER = 3
+PENDING_TTL = 120
 INFO_TTL = 1800
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 
@@ -72,12 +73,10 @@ def find_ffmpeg():
 
 
 def find_js_runtime():
-    """cari deno / node buat yt-dlp YouTube JS challenge."""
     for name in ("deno", "node", "bun"):
         p = shutil.which(name)
         if p:
             return name, p
-    # cek path deno manual
     for p in (os.path.expanduser("~/.deno/bin/deno"),
               "/root/.deno/bin/deno",
               "/usr/local/bin/deno",
@@ -96,7 +95,6 @@ COOKIES = os.path.join(BASE, "cookies.txt")
 if not os.path.exists(COOKIES):
     COOKIES = None
 
-# tambahkan path deno ke PATH proses
 if JS_RUNTIME_PATH:
     _bin_dir = os.path.dirname(JS_RUNTIME_PATH)
     if _bin_dir not in os.environ.get("PATH", ""):
@@ -143,7 +141,7 @@ else:
     TG_PART_SIZE = 45 * 1024 * 1024
 
 session = requests.Session()
-session.headers.update({"User-Agent": "eclipse-bot/3.3"})
+session.headers.update({"User-Agent": "eclipse-bot/3.4"})
 
 
 def file_url_base():
@@ -424,12 +422,13 @@ def base_opts(jobdir):
     if HAS_FFMPEG:
         o["ffmpeg_location"] = FFMPEG
     if HAS_JS:
-        # yt-dlp 2025+ pakai js_runtimes
         try:
-            o["js_runtimes"] = {"deno": {"path": JS_RUNTIME_PATH}} if JS_RUNTIME == "deno" else {JS_RUNTIME: {}}
+            if JS_RUNTIME == "deno":
+                o["js_runtimes"] = {"deno": {"path": JS_RUNTIME_PATH}}
+            else:
+                o["js_runtimes"] = {JS_RUNTIME: {}}
         except Exception:
             pass
-    # extractor args: hindari player client yang minta page reload / SABR-only
     o["extractor_args"] = {
         "youtube": {
             "player_client": [
@@ -443,13 +442,6 @@ def base_opts(jobdir):
         }
     }
     return o
-
-
-def _has_ytdlp_js():
-    try:
-        return hasattr(yt_dlp, "YoutubeDL") and HAS_JS
-    except Exception:
-        return False
 
 
 def probe(url):
@@ -471,7 +463,6 @@ def probe(url):
 
 
 def pick_video_fmt(height):
-    """selector longgar dengan fallback progressive biar nggak pernah kosong."""
     if HAS_FFMPEG:
         if height:
             return ("bv*[height<=%d][ext=mp4]+ba[ext=m4a]/"
@@ -690,6 +681,7 @@ def info_text(job):
 JOBS = {}
 PENDING = {}
 ACTIVE_PER_USER = {}
+MUTE_NOTICE = {}
 LOCK = threading.Lock()
 Q = queue.Queue(maxsize=50)
 
@@ -704,6 +696,14 @@ def new_job(url, chat_id, user_id, message_id, info=None):
     }
     JOBS[jid] = job
     return job
+
+
+def cleanup_stale_pending():
+    now = time.time()
+    for jid, job in list(PENDING.items()):
+        if now - job.get("created", 0) > PENDING_TTL:
+            PENDING.pop(jid, None)
+            JOBS.pop(jid, None)
 
 
 def _direct_get(url, range_from=0):
@@ -812,7 +812,6 @@ def split_file(path, part_size=TG_PART_SIZE):
 
 
 def _ytdlp_download_with_fallback(jobdir, job, mode, height, playlist_all):
-    """coba download; kalau error format, longgarkan selector."""
     opts = build_dl_opts(job, mode, height, playlist_all)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -820,7 +819,6 @@ def _ytdlp_download_with_fallback(jobdir, job, mode, height, playlist_all):
     except Exception as e:
         msg = str(e).lower()
         if "requested format is not available" in msg or "needs to be reloaded" in msg:
-            # fallback: pakai progressive / best
             opts2 = build_dl_opts(job, mode, 0, playlist_all)
             opts2["format"] = "best/b" if mode != "audio" else "bestaudio/best/b"
             log("[yt-dlp] fallback format -> %s" % opts2["format"])
@@ -1008,6 +1006,7 @@ def _cleanup(jobdir, jid):
 def progress_loop():
     while True:
         time.sleep(9)
+        cleanup_stale_pending()
         now = time.time()
         for job in list(JOBS.values()):
             try:
@@ -1071,11 +1070,15 @@ def handle_message(msg):
 
     ok, why = security.check(uid, text)
     if not ok:
+        last = MUTE_NOTICE.get(uid, 0)
+        now = time.time()
         if why == "mute":
             left = security.mute_left(uid)
-            if left:
+            if left and now - last > 15:
+                MUTE_NOTICE[uid] = now
                 send(chat_id, "⏳ Sabar ya, %d detik lagi." % left)
-        else:
+        elif now - last > 15:
+            MUTE_NOTICE[uid] = now
             send(chat_id, "⚠️ Terlalu banyak pesan sekaligus. Tunggu sebentar ya.")
         return
 
@@ -1111,20 +1114,17 @@ def handle_message(msg):
     if not text:
         return
 
-    # --- perintah utama ---
     try:
         if commands.handle(uid, chat_id, mid, text):
             return
     except Exception:
         log("[commands] %s" % traceback.format_exc()[:300])
 
-    # --- /model ---
     mres = ds.handle_model_command(text, uid)
     if mres:
         send(chat_id, mres, reply_to=mid)
         return
 
-    # --- /doc /run /search ---
     if text.startswith("/doc"):
         res = extras.handle_doc_command(text, uid=uid)
         if res:
@@ -1143,7 +1143,6 @@ def handle_message(msg):
         send(chat_id, res, reply_to=mid)
         return
 
-    # --- ECLIPSE tool router ---
     try:
         routed = route_dispatch(text, uid=uid)
     except Exception:
@@ -1162,14 +1161,12 @@ def handle_message(msg):
             send(chat_id, routed, reply_to=mid)
         return
 
-    # --- menu bawaan ---
     try:
         if menu.handle_text(uid, chat_id, mid, text):
             return
     except Exception:
         log("[menu] %s" % traceback.format_exc()[:400])
 
-    # --- link / AI ---
     low = text.lower()
     audio_first = low.startswith("/mp3") or low.startswith("/audio")
     m = URL_RE.search(text)
@@ -1204,6 +1201,7 @@ def handle_message(msg):
     url = m.group(0).rstrip(").,]")
 
     with LOCK:
+        cleanup_stale_pending()
         pend = sum(1 for j in PENDING.values() if j["chat_id"] == chat_id)
         if pend >= MAX_PENDING_PER_USER:
             send(chat_id, "⏳ Antreanmu sudah penuh. Tunggu yang lain selesai dulu ya.", reply_to=mid)
@@ -1357,7 +1355,7 @@ def main():
 
     register_commands()
 
-    if api("deleteWebhook", drop_pending_updates="false") is None:
+    if api("deleteWebhook", drop_pending_updates="true") is None:
         log("[startup] peringatan: deleteWebhook gagal; periksa webhook / konfigurasi Telegram")
 
     store.init()
@@ -1383,7 +1381,8 @@ def main():
         threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=progress_loop, daemon=True).start()
 
-    offset = load_offset()
+    offset = 0
+    save_offset(offset)
     while True:
         try:
             r = session.get("%s/getUpdates" % API, timeout=70,
