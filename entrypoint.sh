@@ -47,6 +47,7 @@ if [ -n "${API_ID_STR}" ] && [ -n "${API_HASH_STR}" ]; then
 
     if [ "${READY}" = "1" ]; then
         export TELEGRAM_API_BASE="http://127.0.0.1:${BOTAPI_PORT}"
+        export TG_API_BASE="http://127.0.0.1:${BOTAPI_PORT}"
         export UPLOAD_LIMIT_MB="${UPLOAD_LIMIT_MB:-2000}"
         echo "[entrypoint] server lokal SIAP — upload sampai 2000 MB per file (tanpa pecah)" >&2
         # matikan server lokal kalau bot berhenti
