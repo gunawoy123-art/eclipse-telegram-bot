@@ -2,12 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 ECLIPSE Telegram bot
-- media downloader (yt-dlp) — YouTube JS runtime (deno) + fallback format + adaptive upload limit
-- tool router: cheat / crack / build / re
-- AI: OVH / LLM7 / Pollinations / AI Horde / DDG / DeepSeek / Groq
-- extras: /search, /doc, /run
-- commands: /start /menu /imagine /code /translate /summarize
-           /analyze /search /profile /leaderboard /help
+- auto-install Deno untuk yt-dlp YouTube JS challenge
 """
 import os
 import re
@@ -21,6 +16,8 @@ import threading
 import traceback
 import subprocess
 import urllib.parse
+import zipfile
+import io
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 _vendor = os.path.join(BASE, "vendor")
@@ -77,20 +74,48 @@ def find_js_runtime():
         p = shutil.which(name)
         if p:
             return name, p
-    for p in (os.path.expanduser("~/.deno/bin/deno"),
+    for p in (os.path.join(BASE, "deno"),
+              os.path.expanduser("~/.deno/bin/deno"),
               "/root/.deno/bin/deno",
               "/usr/local/bin/deno",
-              "/usr/bin/deno",
-              "/nix/var/nix/profiles/default/bin/deno"):
+              "/usr/bin/deno"):
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return "deno", p
     return None, None
+
+
+def ensure_deno():
+    """kalau deno nggak ada, download otomatis ke /app/deno."""
+    global JS_RUNTIME, JS_RUNTIME_PATH, HAS_JS
+    if HAS_JS and JS_RUNTIME_PATH:
+        return
+    deno_bin = os.path.join(BASE, "deno")
+    if os.path.isfile(deno_bin) and os.access(deno_bin, os.X_OK):
+        JS_RUNTIME, JS_RUNTIME_PATH, HAS_JS = "deno", deno_bin, True
+        os.environ["PATH"] = BASE + os.pathsep + os.environ.get("PATH", "")
+        return
+    url = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip"
+    try:
+        print("[deno] downloading...", flush=True)
+        r = requests.get(url, timeout=120)
+        if r.status_code == 200:
+            with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+                z.extract("deno", BASE)
+            os.chmod(deno_bin, 0o755)
+            JS_RUNTIME, JS_RUNTIME_PATH, HAS_JS = "deno", deno_bin, True
+            os.environ["PATH"] = BASE + os.pathsep + os.environ.get("PATH", "")
+            print("[deno] installed: %s" % deno_bin, flush=True)
+        else:
+            print("[deno] download failed HTTP %s" % r.status_code, flush=True)
+    except Exception as e:
+        print("[deno] error: %s" % e, flush=True)
 
 
 FFMPEG = find_ffmpeg()
 HAS_FFMPEG = bool(FFMPEG)
 JS_RUNTIME, JS_RUNTIME_PATH = find_js_runtime()
 HAS_JS = bool(JS_RUNTIME)
+ensure_deno()
 
 COOKIES = os.path.join(BASE, "cookies.txt")
 if not os.path.exists(COOKIES):
@@ -123,7 +148,6 @@ def load_token():
 
 TOKEN = load_token()
 
-# ------------------------------------------------- local Bot API support ----
 _api_base = (os.environ.get("TG_API_BASE") or "").strip().rstrip("/")
 USE_LOCAL_API = bool(_api_base)
 
@@ -136,22 +160,16 @@ else:
     API = "https://api.telegram.org/bot%s" % TOKEN
 
 MAX_UPLOAD = 5 * 1024 * 1024 * 1024
-if USE_LOCAL_API:
-    TG_PART_SIZE = 1900 * 1024 * 1024
-else:
-    TG_PART_SIZE = 45 * 1024 * 1024
+TG_PART_SIZE = (1900 if USE_LOCAL_API else 45) * 1024 * 1024
 
 session = requests.Session()
-session.headers.update({"User-Agent": "eclipse-bot/3.6"})
+session.headers.update({"User-Agent": "eclipse-bot/3.7"})
 
 
 def file_url_base():
     if USE_LOCAL_API:
         return API.replace("/bot", "/file/bot", 1)
     return "https://api.telegram.org/file/bot%s" % TOKEN
-
-
-# ------------------------------------------------------------- telegram -----
 
 
 def api(method, timeout=90, **params):
@@ -247,9 +265,6 @@ def register_commands():
         pass
 
 
-# --------------------------------------------------------------- helpers ----
-
-
 def human(n):
     if not n:
         return "?"
@@ -280,8 +295,6 @@ def esc(t):
 
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
-
-# --------------------------------------------------- direct link (CDN) ------
 
 MEDIA_EXT = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".ts",
              ".m2ts", ".wmv", ".3gp", ".mpg", ".mpeg")
@@ -398,8 +411,6 @@ def direct_info(url, meta):
         "formats": [],
     }
 
-# ------------------------------------------------------------ ydl options ---
-
 
 def base_opts(jobdir):
     o = {
@@ -422,25 +433,14 @@ def base_opts(jobdir):
         o["cookiefile"] = COOKIES
     if HAS_FFMPEG:
         o["ffmpeg_location"] = FFMPEG
-    if HAS_JS:
+    if HAS_JS and JS_RUNTIME_PATH:
         try:
-            if JS_RUNTIME == "deno":
-                o["js_runtimes"] = {"deno": {"path": JS_RUNTIME_PATH}}
-            else:
-                o["js_runtimes"] = {JS_RUNTIME: {}}
+            o["js_runtimes"] = {"deno": {"path": JS_RUNTIME_PATH}}
         except Exception:
             pass
     o["extractor_args"] = {
         "youtube": {
-            "player_client": [
-                "tv",
-                "ios",
-                "web_safari",
-                "default",
-                "-tv_downgraded",
-                "-mweb",
-                "-android_vr",
-            ],
+            "player_client": ["tv", "ios", "web_safari", "default"],
             "player_skip": ["configs"],
         }
     }
@@ -476,10 +476,7 @@ def pick_video_fmt(height):
     if HAS_FFMPEG:
         if height:
             return ("bv*[height<=%d][ext=mp4]+ba[ext=m4a]/"
-                    "bv*[height<=%d]+ba/"
-                    "b[height<=%d][ext=mp4]/"
-                    "b[height<=%d]/"
-                    "bv*+ba/b/best" % (height, height, height, height))
+                    "bv*[height<=%d]+ba/b[height<=%d]/bv*+ba/b/best" % (height, height, height))
         return "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b/best"
     if height:
         return "b[height<=%d][ext=mp4]/b[height<=%d]/b/best" % (height, height)
@@ -580,8 +577,6 @@ def newest_file(jobdir, mode="video"):
             if score > best_score:
                 best, best_score = (p, sz), score
     return best
-
-# ----------------------------------------------------------- keyboards ------
 
 
 def menu_keyboard(job):
@@ -686,7 +681,6 @@ def info_text(job):
     lines.append("\nPilih format di bawah 👇")
     return "\n".join(lines)
 
-# --------------------------------------------------------------- worker -----
 
 JOBS = {}
 PENDING = {}
@@ -835,12 +829,6 @@ def _ytdlp_download_with_fallback(jobdir, job, mode, height, playlist_all):
                 try:
                     opts2 = build_dl_opts(job, mode, 0, playlist_all)
                     opts2["format"] = fmt if mode != "audio" else "bestaudio/best/b"
-                    opts2["extractor_args"] = {
-                        "youtube": {
-                            "player_client": ["ios", "tv", "web_safari", "default"],
-                            "player_skip": ["configs", "webpage"],
-                        }
-                    }
                     log("[yt-dlp] fallback format -> %s" % opts2["format"])
                     with yt_dlp.YoutubeDL(opts2) as ydl:
                         return ydl.extract_info(job["url"], download=True)
@@ -1023,8 +1011,6 @@ def _cleanup(jobdir, jid):
     JOBS.pop(jid, None)
     PENDING.pop(jid, None)
 
-# ------------------------------------------------------------- progress -----
-
 
 def progress_loop():
     while True:
@@ -1051,7 +1037,6 @@ def progress_loop():
             except Exception:
                 pass
 
-# ------------------------------------------------------------- handlers -----
 
 WELCOME = (
     "👋 <b>Halo!</b> Aku ECLIPSE.\n\n"
@@ -1329,8 +1314,6 @@ def handle_callback(cb):
             ACTIVE_PER_USER[chat_id] = max(0, ACTIVE_PER_USER.get(chat_id, 1) - 1)
         edit(chat_id, mid, "❌ Antrean server penuh. Coba lagi sebentar.")
 
-# ---------------------------------------------------------------- main ------
-
 
 def load_offset():
     p = os.path.join(BASE, "offset.txt")
@@ -1361,7 +1344,7 @@ def cleanup_old_dirs():
 
 def main():
     if not TOKEN:
-        log("FATAL: BOT_TOKEN kosong (set env BOT_TOKEN atau token.txt)")
+        log("FATAL: BOT_TOKEN kosong")
         sys.exit(2)
     log("boot | api=%s | ffmpeg=%s | js=%s | yt-dlp=%s | ai=%s | part=%s" % (
         "local" if USE_LOCAL_API else "cloud",
@@ -1377,9 +1360,7 @@ def main():
     log("start as @%s | ffmpeg=%s | js=%s" % (me.get("username"), HAS_FFMPEG, JS_RUNTIME or "-"))
 
     register_commands()
-
-    if api("deleteWebhook", drop_pending_updates="true") is None:
-        log("[startup] peringatan: deleteWebhook gagal; periksa webhook / konfigurasi Telegram")
+    api("deleteWebhook", drop_pending_updates="true")
 
     store.init()
     security.load_admins()
