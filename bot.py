@@ -142,7 +142,7 @@ else:
     TG_PART_SIZE = 45 * 1024 * 1024
 
 session = requests.Session()
-session.headers.update({"User-Agent": "eclipse-bot/3.5"})
+session.headers.update({"User-Agent": "eclipse-bot/3.6"})
 
 
 def file_url_base():

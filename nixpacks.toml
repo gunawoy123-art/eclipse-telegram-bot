@@ -6,7 +6,8 @@ cmds = [
   "pip install --upgrade pip",
   "pip install -r requirements.txt",
   "curl -fsSL https://deno.land/install.sh | sh -s -- -y",
-  "mkdir -p /usr/local/bin && cp /root/.deno/bin/deno /usr/local/bin/deno || true",
+  "cp /root/.deno/bin/deno /usr/local/bin/deno || cp ~/.deno/bin/deno /usr/local/bin/deno || true",
+  "chmod +x /usr/local/bin/deno || true",
   "deno --version || true"
 ]
 
