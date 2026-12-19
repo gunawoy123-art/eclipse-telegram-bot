@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 ECLIPSE Telegram bot
-- media downloader (yt-dlp) — YouTube JS runtime (deno/node) + fallback format + adaptive upload limit
+- media downloader (yt-dlp) — YouTube JS runtime (deno) + fallback format + adaptive upload limit
 - tool router: cheat / crack / build / re
 - AI: OVH / LLM7 / Pollinations / AI Horde / DDG / DeepSeek / Groq
 - extras: /search, /doc, /run
@@ -80,7 +80,8 @@ def find_js_runtime():
     for p in (os.path.expanduser("~/.deno/bin/deno"),
               "/root/.deno/bin/deno",
               "/usr/local/bin/deno",
-              "/usr/bin/deno"):
+              "/usr/bin/deno",
+              "/nix/var/nix/profiles/default/bin/deno"):
         if os.path.isfile(p) and os.access(p, os.X_OK):
             return "deno", p
     return None, None
@@ -141,7 +142,7 @@ else:
     TG_PART_SIZE = 45 * 1024 * 1024
 
 session = requests.Session()
-session.headers.update({"User-Agent": "eclipse-bot/3.4"})
+session.headers.update({"User-Agent": "eclipse-bot/3.5"})
 
 
 def file_url_base():
@@ -432,11 +433,13 @@ def base_opts(jobdir):
     o["extractor_args"] = {
         "youtube": {
             "player_client": [
-                "default",
+                "tv",
+                "ios",
                 "web_safari",
-                "android_vr",
+                "default",
                 "-tv_downgraded",
                 "-mweb",
+                "-android_vr",
             ],
             "player_skip": ["configs"],
         }
@@ -454,7 +457,14 @@ def probe(url):
     try:
         with yt_dlp.YoutubeDL(o) as ydl:
             return ydl.extract_info(url, download=False)
-    except Exception:
+    except Exception as e:
+        if "requested format is not available" in str(e).lower():
+            o["format"] = None
+            try:
+                with yt_dlp.YoutubeDL(o) as ydl:
+                    return ydl.extract_info(url, download=False)
+            except Exception:
+                pass
         if not looks_direct(url):
             meta = direct_head(url)
             if meta:
@@ -469,10 +479,10 @@ def pick_video_fmt(height):
                     "bv*[height<=%d]+ba/"
                     "b[height<=%d][ext=mp4]/"
                     "b[height<=%d]/"
-                    "bv*+ba/b" % (height, height, height, height))
-        return "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b"
+                    "bv*+ba/b/best" % (height, height, height, height))
+        return "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b/best"
     if height:
-        return "b[height<=%d][ext=mp4]/b[height<=%d]/b" % (height, height)
+        return "b[height<=%d][ext=mp4]/b[height<=%d]/b/best" % (height, height)
     return "b[ext=mp4]/b/best"
 
 
@@ -818,12 +828,25 @@ def _ytdlp_download_with_fallback(jobdir, job, mode, height, playlist_all):
             return ydl.extract_info(job["url"], download=True)
     except Exception as e:
         msg = str(e).lower()
-        if "requested format is not available" in msg or "needs to be reloaded" in msg:
-            opts2 = build_dl_opts(job, mode, 0, playlist_all)
-            opts2["format"] = "best/b" if mode != "audio" else "bestaudio/best/b"
-            log("[yt-dlp] fallback format -> %s" % opts2["format"])
-            with yt_dlp.YoutubeDL(opts2) as ydl:
-                return ydl.extract_info(job["url"], download=True)
+        if ("requested format is not available" in msg
+                or "needs to be reloaded" in msg
+                or "not available" in msg):
+            for fmt in ("best/b", "worst/b", "bestaudio/best/b"):
+                try:
+                    opts2 = build_dl_opts(job, mode, 0, playlist_all)
+                    opts2["format"] = fmt if mode != "audio" else "bestaudio/best/b"
+                    opts2["extractor_args"] = {
+                        "youtube": {
+                            "player_client": ["ios", "tv", "web_safari", "default"],
+                            "player_skip": ["configs", "webpage"],
+                        }
+                    }
+                    log("[yt-dlp] fallback format -> %s" % opts2["format"])
+                    with yt_dlp.YoutubeDL(opts2) as ydl:
+                        return ydl.extract_info(job["url"], download=True)
+                except Exception as e2:
+                    log("[yt-dlp] fallback %s gagal: %s" % (fmt, str(e2)[:120]))
+                    continue
         raise
 
 
