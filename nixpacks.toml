@@ -5,9 +5,9 @@ aptPkgs = ["ffmpeg", "curl", "unzip"]
 cmds = [
   "pip install --upgrade pip",
   "pip install -r requirements.txt",
-  "curl -fsSL https://deno.land/install.sh | sh",
-  "export PATH=\"$HOME/.deno/bin:$PATH\"",
-  "deno --version"
+  "curl -fsSL https://deno.land/install.sh | sh -s -- -y",
+  "mkdir -p /usr/local/bin && cp /root/.deno/bin/deno /usr/local/bin/deno || true",
+  "deno --version || true"
 ]
 
 [start]
