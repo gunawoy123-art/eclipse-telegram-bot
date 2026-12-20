@@ -27,6 +27,7 @@ if os.path.isdir(_vendor) and _vendor not in sys.path:
 
 import requests  # noqa: E402
 import yt_dlp  # noqa: E402
+import video_fix as vfix  # noqa: E402
 
 for _p in (BASE, os.path.join(BASE, "features")):
     if _p not in sys.path:
@@ -798,6 +799,57 @@ def newest_file(jobdir, mode="video"):
     return best
 
 
+def normalize_media(path, job=None):
+    """Pastikan file yang mau dikirim BENAR-BENAR video berdurasi.
+
+    Kenapa perlu: yt-dlp untuk HLS (.m3u8) menyambung potongan .ts mentah dan
+    cuma mengganti namanya jadi .mp4. Container-nya tetap MPEG-TS, dan Telegram
+    tidak bisa baca durasi MPEG-TS -> tampil 0:00 walau file 90 MB.
+    Jadi di sini di-remux ke MP4 asli (moov di depan), lalu dicek durasinya.
+    """
+    if not path or not os.path.exists(path):
+        raise RuntimeError("file hasil unduhan tidak ditemukan")
+    size = os.path.getsize(path)
+    if size <= 0:
+        raise RuntimeError("file hasil unduhan kosong (0 byte)")
+
+    ext = os.path.splitext(path)[1].lower()
+    info = vfix.probe(path)
+    fmt = ((info or {}).get("format") or "").lower()
+    dur = (info or {}).get("duration") or 0.0
+
+    # container yang bikin Telegram buta durasi
+    bad_container = any(k in fmt for k in ("mpegts", "flv", "matroska", "webm"))
+    need = bad_container or info is None or dur < vfix.MIN_DURATION or ext not in (
+        ".mp4", ".m4v", ".mov")
+
+    if not need:
+        log("[norm] %s sudah MP4 valid (%.1fs)" % (os.path.basename(path), dur))
+        return path, size
+
+    if job is not None:
+        job["stage"] = "processing"
+    log("[norm] %s: format=%s dur=%.2f -> remux MP4" % (
+        os.path.basename(path), fmt or "?", dur))
+
+    h = hashlib.md5((path + str(time.time())).encode()).hexdigest()[:8]
+    out = os.path.join(os.path.dirname(path), "fix_%s.mp4" % h)
+    if not vfix.remux(path, out):
+        raise RuntimeError("video tidak bisa dinormalisasi (tetap 0 durasi)")
+
+    new_size = os.path.getsize(out)
+    chk = vfix.probe(out) or {}
+    if (chk.get("duration") or 0) < vfix.MIN_DURATION:
+        raise RuntimeError("video tetap 0 durasi setelah remux")
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    log("[norm] OK -> %s (%.1fs, %s)" % (
+        os.path.basename(out), chk.get("duration") or 0, human(new_size)))
+    return out, new_size
+
+
 def menu_keyboard(job):
     info = job["info"]
     if info.get("_direct"):
@@ -1073,6 +1125,9 @@ def worker():
                 if not found:
                     raise RuntimeError("file hasil unduhan tidak ditemukan")
                 path, size = found
+            # anti "0:00" — jangan pernah kirim container mentah
+            if mode in ("video", "sub"):
+                path, size = normalize_media(path, job)
             if mode == "sub":
                 path = try_embed_subs(job, path)
                 try:
@@ -1147,6 +1202,26 @@ def deliver(job, path, size, mode):
 
 
 
+def _video_meta(path):
+    """duration/width/height untuk sendVideo.
+
+    Tanpa parameter ini Telegram menghitung sendiri; kalau gagal, yang tampil 0:00.
+    Dengan ini durasi tetap benar walau Telegram malas baca container-nya.
+    """
+    try:
+        info = vfix.probe(path) or {}
+        d = int(round(info.get("duration") or 0))
+        w = int(info.get("width") or 0)
+        h = int(info.get("height") or 0)
+        if d < 1 or w <= 0 or h <= 0:
+            return None
+        log("[upload] meta %dx%d %ds (%s)" % (w, h, d, info.get("format")))
+        return {"duration": str(d), "width": str(w), "height": str(h)}
+    except Exception as e:
+        log("[upload] meta gagal: %s" % str(e)[:120])
+        return None
+
+
 def upload(job, path, size, mode):
     chat_id = job["chat_id"]
     cap = (job["title"] or os.path.basename(path))[:900]
@@ -1155,13 +1230,34 @@ def upload(job, path, size, mode):
     send_action(chat_id, "upload_video" if mode not in ("audio", "doc") else (
         "upload_audio" if mode == "audio" else "upload_document"))
 
+    thumb_path = None
+    if mode not in ("audio", "doc"):
+        try:
+            thumb_path = vfix.make_thumb(path, os.path.join(
+                os.path.dirname(path), "thumb.jpg"))
+        except Exception:
+            thumb_path = None
+
     def post(method, field, mime, extra=None):
-        d = {"chat_id": chat_id, "caption": cap, "supports_streaming": "true"}
+        d = {"chat_id": chat_id, "caption": cap}
+        if mode not in ("audio", "doc"):
+            d["supports_streaming"] = "true"
         if extra:
             d.update(extra)
-        with open(path, "rb") as fh:
-            return session.post("%s/%s" % (API, method), timeout=3600, data=d,
-                                files={field: (fname, fh, mime)})
+        files = {field: (fname, open(path, "rb"), mime)}
+        th = None
+        if thumb_path and os.path.exists(thumb_path):
+            th = open(thumb_path, "rb")
+            files["thumb"] = ("thumb.jpg", th, "image/jpeg")
+        try:
+            return session.post("%s/%s" % (API, method), timeout=3600,
+                                data=d, files=files)
+        finally:
+            for fh in files.values():
+                try:
+                    fh[1].close()
+                except Exception:
+                    pass
 
     if mode == "audio":
         mime = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".opus": "audio/opus",
@@ -1182,7 +1278,7 @@ def upload(job, path, size, mode):
         tries.append(("sendAudio", "audio", mime,
                       {"title": cap[:60], "performer": "ECLIPSE"}))
     else:
-        tries.append(("sendVideo", "video", mime, None))
+        tries.append(("sendVideo", "video", mime, _video_meta(path) or None))
     tries.append(("sendDocument", "document", "application/octet-stream", None))
 
     last_desc = ""
