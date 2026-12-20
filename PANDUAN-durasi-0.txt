@@ -1,86 +1,106 @@
-PANDUAN: video keluar 0:00 / "0 durasi" tapi bot bilang berhasil
-==================================================================
+==========================================================
+PERBAIKAN "VIDEO 0 DURASI" — ECLIPSE TELEGRAM BOT
+==========================================================
 
-Masalah: bot mengirim video, tampil 0:00, tidak bisa di-seek, padahal statusnya "berhasil".
-Ini bukan bug pemutar Telegram. Penyebabnya selalu salah satu dari 5 ini:
+Kenapa sebelumnya masih 0:00
+----------------------------------------------------------
+File video_fix.py sebenarnya SUDAH ada di project, TAPI
+bot.py TIDAK PERNAH meng-import-nya. Jadi semua video
+tetap dikirim dalam bentuk aslinya.
 
-1. File yang dikirim bukan MP4 yang sudah jadi — hasil tempelan segmen HLS (.ts) atau file
-   sementara yang isinya kosong. Telegram membaca durasi dari container MP4; kalau container-nya
-   tidak punya moov/timeline yang benar, durasinya 0.
-2. Bot mengirim duration=0 (atau duration=None yang dianggap 0) di parameter kirim video,
-   sehingga metadata menimpa hasil deteksi.
-3. Sumbernya mati: playlist .m3u8 masih 200 (kena cache CDN), tapi potongan videonya
-   mengembalikan 404. Bot tetap "berhasil" karena tidak memeriksa hasilnya, lalu mengirim
-   file kosong/rusak.
-4. Nama file diambil dari URL (misal "index", "master", "playlist") dan tanpa ekstensi .mp4,
-   jadi yang tampil judul sampah dan metadata kacau.
-5. Tidak ada thumbnail + supports_streaming, jadi pemutar menampilkan kotak hitam 0:00.
+Akar masalahnya ada di link .m3u8 (HLS):
 
-Solusi: 5 langkah, dan JANGAN pernah bilang berhasil sebelum langkah 4 lolos.
+  1. yt-dlp mengunduh semua potongan .ts (MPEG-TS)
+  2. Potongan itu disambung mentah, lalu HANYA namanya
+     diganti jadi ".mp4"
+  3. Isi file tetap MPEG-TS, bukan MP4
+  4. Telegram tidak bisa membaca durasi MPEG-TS
+     -> tampil 0:00, padahal file 90 MB dan sebenarnya
+        bisa diputar kalau dibuka di pemutar lokal
 
-  1) unduh  ->  2) validasi (ada stream video & durasi > 0)  ->  3) remux ke MP4 faststart
-  4) ambil duration / width / height + thumbnail  ->  5) kirim pakai nilai itu (bukan 0)
+Jadi bot melapor "terkirim satu file utuh" (memang
+berhasil upload), tapi Telegram tidak tahu durasinya.
 
-File video_fix.py di paket ini sudah melakukan semuanya. Ini yang terbukti waktu diuji:
 
-  - Link yang potongannya 404  -> ditolak dengan pesan jelas, tidak dikirim, tidak bilang sukses
-  - HLS fMP4 (10 menit)        -> 635 detik, MP4 utuh, ada thumbnail
-  - HLS .ts (2 menit 45)       -> 165 detik, 47 MB, MP4 utuh, ada thumbnail
-  - MP4 langsung (link bertanda tangan / query panjang) -> lewat jalur unduh normal
+Yang sudah diperbaiki
+----------------------------------------------------------
+File yang berubah HANYA: bot.py
 
-Cara pakai paling cepat
------------------------
-    from video_fix import build, CleanError
+1) import video_fix sebagai vfix
+   -> modul yang lama nganggur sekarang benar-benar dipakai
 
-    try:
-        v = build(url, workdir="/tmp", title=judul_dari_sumber)
-    except CleanError as e:
-        await pesan.reply(f"Gagal: {e}")      # jujur, jangan bilang berhasil
-        return
+2) Fungsi baru: normalize_media(path, job)
+   Dipanggil otomatis setelah unduhan selesai, SEBELUM kirim:
+   - cek container pakai ffprobe
+   - kalau mpegts / flv / matroska / webm / durasi < 0,5 detik
+     -> remux ke MP4 asli (moov di depan, +faststart,
+        bitstream filter aac_adtstoasc)
+   - remux pakai "-c copy" = TANPA turun kualitas, cuma
+     0,3 detik untuk file 90 MB
+   - kalau copy gagal -> transcode libx264 (jaring pengaman)
+   - kalau setelah remux durasi masih 0 -> LEMPAR ERROR
+     (bot bilang gagal, TIDAK pernah kirim file 0:00 lagi)
 
-    await pesan.reply_video(video=v.path, **v.telegram())
-    # v.telegram() berisi: duration (int, minimal 1), width, height,
-    # supports_streaming=True, filename="judul.mp4", thumb=<jpg>
+3) Fungsi baru: _video_meta(path)
+   Kirim parameter duration / width / height ke sendVideo.
+   Ini kunci kedua: walau Telegram malas baca container,
+   durasi yang ditampilkan tetap benar.
 
-Kalau bot pakai Telethon
-------------------------
-    from telethon.tl.types import DocumentAttributeVideo
-    await client.send_file(
-        chat_id,
-        v.path,
-        attributes=[DocumentAttributeVideo(
-            duration=v.duration, w=v.width, h=v.height, supports_streaming=True)],
-        thumb=v.thumb,
-        caption=v.title,
-        force_document=False,      # WAJIB: jangan kirim sebagai dokumen
-    )
+4) upload(): tambah thumbnail (frame detik ke-1) supaya
+   preview video ada gambarnya, bukan kotak hitam.
 
-Kalau bot pakai aiogram 3
-------------------------
-    from aiogram.types import FSInputFile
-    await bot.send_video(
-        chat_id, FSInputFile(v.path, filename=v.title + ".mp4"),
-        duration=v.duration, width=v.width, height=v.height,
-        supports_streaming=True, thumbnail=FSInputFile(v.thumb),
-    )
+5) Kalau mode = video/sub -> normalize_media selalu jalan.
+   Mode audio/doc tidak disentuh.
 
-Aturan yang wajib dipatuhi di kode bot
---------------------------------------
-  a. Jangan pernah mengirim duration=0 / duration=None. Kalau durasi belum diketahui, hitung
-     dulu pakai ffprobe (fungsi probe() di video_fix.py), baru kirim.
-  b. Jangan pernah mengirim file hasil gabungan segmen apa adanya. Selalu remux dulu:
-        ffmpeg -y -i input -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart out.mp4
-     (kalau sumbernya .ts, tambah -bsf:a aac_adtstoasc, kalau tidak MP4-nya error)
-  c. Kalau remux gagal, jangan kirim file mentah — transcode:
-        ffmpeg -y -i input -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p \
-               -c:a aac -b:a 128k -movflags +faststart out.mp4
-  d. Setelah selesai, WAJIB cek: file ada, ukuran > 20 KB, ada stream video, durasi > 0.5 detik.
-     Gagal salah satu = laporkan gagal, jangan kirim.
-  e. Nama file dari judul sumber (bukan "index"), selalu berekstensi .mp4.
-  f. force_document=False / send sebagai video, bukan file.
 
-Kalau mau saya pasang langsung di project bot-nya
--------------------------------------------------
-Kirim balik zip project-nya (atau link repo-nya), aku sambungkan ke jalur unggah yang sudah ada,
-bikin ulang paketnya, dan kasih daftar file yang berubah. Tanpa itu, video_fix.py di sini sudah
-bisa langsung di-import apa adanya.
+Hasil uji (link yang kamu kirim)
+----------------------------------------------------------
+SEBELUM : format=mpegts   duration=663.78s  -> tampil 0:00
+SESUDAH : format=mp4      duration=663.78s  -> tampil 11:03
+Ukuran  : 99.001.552 byte -> 94.557.123 byte (kualitas sama)
+Thumbnail: berhasil dibuat (13 KB)
+Waktu proses: 0,34 detik
+
+Uji kasus lain:
+  - MP4 valid          -> dilewati, tidak di-remux (cepat)
+  - file 0 byte        -> gagal jujur, tidak dikirim
+  - file bukan video   -> gagal jujur, tidak dikirim
+  - file tidak ada     -> gagal jujur, tidak dikirim
+
+
+Cara pasang
+----------------------------------------------------------
+Cukup ganti bot.py dengan yang ada di dalam zip ini
+(video_fix.py tetap harus ada di folder yang sama).
+
+    pip install -r requirements.txt
+    python3 bot.py
+
+Syarat wajib: ffmpeg & ffprobe harus terpasang di server.
+Kalau tidak ada ffmpeg, remux tidak jalan dan bot akan
+menolak kirim (lebih baik gagal jujur daripada 0:00).
+Cek dengan:  ffmpeg -version
+
+Untuk Railway / Docker / Nixpacks, tambahkan ffmpeg ke
+daftar paket. Contoh nixpacks.toml:
+
+    [phases.setup]
+    aptPkgs = ["ffmpeg"]
+
+Contoh Dockerfile:
+
+    RUN apt-get update && apt-get install -y ffmpeg
+
+
+Kalau nanti masih 0:00
+----------------------------------------------------------
+Cek log, cari baris [norm]. Yang harus muncul:
+
+    [norm] <nama file>: format=mpegts dur=663.78 -> remux MP4
+    [norm] OK -> fix_xxxx.mp4 (663.8s, 90.2 MB)
+    [upload] meta 404x720 664s (mov,mp4,m4a,3gp,3g2,mj2)
+
+Kalau baris [norm] TIDAK muncul -> bot.py lama masih
+kepakai (salah folder / belum di-restart).
+Kalau muncul "format=mpegts" tapi lalu error -> ffmpeg
+belum terpasang di server.
