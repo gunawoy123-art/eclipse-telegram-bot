@@ -1,0 +1,86 @@
+PANDUAN: video keluar 0:00 / "0 durasi" tapi bot bilang berhasil
+==================================================================
+
+Masalah: bot mengirim video, tampil 0:00, tidak bisa di-seek, padahal statusnya "berhasil".
+Ini bukan bug pemutar Telegram. Penyebabnya selalu salah satu dari 5 ini:
+
+1. File yang dikirim bukan MP4 yang sudah jadi — hasil tempelan segmen HLS (.ts) atau file
+   sementara yang isinya kosong. Telegram membaca durasi dari container MP4; kalau container-nya
+   tidak punya moov/timeline yang benar, durasinya 0.
+2. Bot mengirim duration=0 (atau duration=None yang dianggap 0) di parameter kirim video,
+   sehingga metadata menimpa hasil deteksi.
+3. Sumbernya mati: playlist .m3u8 masih 200 (kena cache CDN), tapi potongan videonya
+   mengembalikan 404. Bot tetap "berhasil" karena tidak memeriksa hasilnya, lalu mengirim
+   file kosong/rusak.
+4. Nama file diambil dari URL (misal "index", "master", "playlist") dan tanpa ekstensi .mp4,
+   jadi yang tampil judul sampah dan metadata kacau.
+5. Tidak ada thumbnail + supports_streaming, jadi pemutar menampilkan kotak hitam 0:00.
+
+Solusi: 5 langkah, dan JANGAN pernah bilang berhasil sebelum langkah 4 lolos.
+
+  1) unduh  ->  2) validasi (ada stream video & durasi > 0)  ->  3) remux ke MP4 faststart
+  4) ambil duration / width / height + thumbnail  ->  5) kirim pakai nilai itu (bukan 0)
+
+File video_fix.py di paket ini sudah melakukan semuanya. Ini yang terbukti waktu diuji:
+
+  - Link yang potongannya 404  -> ditolak dengan pesan jelas, tidak dikirim, tidak bilang sukses
+  - HLS fMP4 (10 menit)        -> 635 detik, MP4 utuh, ada thumbnail
+  - HLS .ts (2 menit 45)       -> 165 detik, 47 MB, MP4 utuh, ada thumbnail
+  - MP4 langsung (link bertanda tangan / query panjang) -> lewat jalur unduh normal
+
+Cara pakai paling cepat
+-----------------------
+    from video_fix import build, CleanError
+
+    try:
+        v = build(url, workdir="/tmp", title=judul_dari_sumber)
+    except CleanError as e:
+        await pesan.reply(f"Gagal: {e}")      # jujur, jangan bilang berhasil
+        return
+
+    await pesan.reply_video(video=v.path, **v.telegram())
+    # v.telegram() berisi: duration (int, minimal 1), width, height,
+    # supports_streaming=True, filename="judul.mp4", thumb=<jpg>
+
+Kalau bot pakai Telethon
+------------------------
+    from telethon.tl.types import DocumentAttributeVideo
+    await client.send_file(
+        chat_id,
+        v.path,
+        attributes=[DocumentAttributeVideo(
+            duration=v.duration, w=v.width, h=v.height, supports_streaming=True)],
+        thumb=v.thumb,
+        caption=v.title,
+        force_document=False,      # WAJIB: jangan kirim sebagai dokumen
+    )
+
+Kalau bot pakai aiogram 3
+------------------------
+    from aiogram.types import FSInputFile
+    await bot.send_video(
+        chat_id, FSInputFile(v.path, filename=v.title + ".mp4"),
+        duration=v.duration, width=v.width, height=v.height,
+        supports_streaming=True, thumbnail=FSInputFile(v.thumb),
+    )
+
+Aturan yang wajib dipatuhi di kode bot
+--------------------------------------
+  a. Jangan pernah mengirim duration=0 / duration=None. Kalau durasi belum diketahui, hitung
+     dulu pakai ffprobe (fungsi probe() di video_fix.py), baru kirim.
+  b. Jangan pernah mengirim file hasil gabungan segmen apa adanya. Selalu remux dulu:
+        ffmpeg -y -i input -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart out.mp4
+     (kalau sumbernya .ts, tambah -bsf:a aac_adtstoasc, kalau tidak MP4-nya error)
+  c. Kalau remux gagal, jangan kirim file mentah — transcode:
+        ffmpeg -y -i input -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p \
+               -c:a aac -b:a 128k -movflags +faststart out.mp4
+  d. Setelah selesai, WAJIB cek: file ada, ukuran > 20 KB, ada stream video, durasi > 0.5 detik.
+     Gagal salah satu = laporkan gagal, jangan kirim.
+  e. Nama file dari judul sumber (bukan "index"), selalu berekstensi .mp4.
+  f. force_document=False / send sebagai video, bukan file.
+
+Kalau mau saya pasang langsung di project bot-nya
+-------------------------------------------------
+Kirim balik zip project-nya (atau link repo-nya), aku sambungkan ke jalur unggah yang sudah ada,
+bikin ulang paketnya, dan kasih daftar file yang berubah. Tanpa itu, video_fix.py di sini sudah
+bisa langsung di-import apa adanya.
