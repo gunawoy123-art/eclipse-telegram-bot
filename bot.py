@@ -1119,12 +1119,42 @@ def worker():
                 job["title"] = job.get("title") or job["info"].get("title") or "media"
                 path, size = direct_download(job, mode)
             else:
-                info = _ytdlp_download_with_fallback(jobdir, job, mode, height, playlist_all)
-                job["title"] = (info or {}).get("title") or job.get("title") or "file"
-                found = newest_file(jobdir, mode)
-                if not found:
-                    raise RuntimeError("file hasil unduhan tidak ditemukan")
-                path, size = found
+                # HLS yang isinya gambar (bukan potongan video): yt-dlp/ffmpeg biasa
+                # cuma menghasilkan file 0 detik. Jalur khusus ini menyusun ulang
+                # gambarnya jadi MP4 yang durasinya kebaca Telegram.
+                slide = None
+                if mode in ("video", "sub"):
+                    try:
+                        def _prog(done, total):
+                            job["stage"] = "downloading"
+                            job["pct"] = (done * 100.0 / total) if total else 0.0
+                        slide = vfix.build_slideshow(job["url"], jobdir, on_progress=_prog)
+                    except Exception as e:
+                        log("[slideshow] %s" % str(e)[:160])
+                if slide and os.path.getsize(slide) > 0:
+                    base = re.sub(r"[^0-9A-Za-z._-]+", "_", (job.get("title") or ""))[:60]
+                    if not base or base.lower() in ("index", "playlist", "master",
+                                                    "video", "media", "slideshow"):
+                        base = "video"
+                    dst = os.path.join(jobdir, base + ".mp4")
+                    try:
+                        os.replace(slide, dst)
+                        slide = dst
+                    except OSError:
+                        pass
+                    path, size = slide, os.path.getsize(slide)
+                    job["title"] = base
+                    job["pct"] = 100.0
+                    log("[slideshow] siap: %s (%.1fs)" % (
+                        os.path.basename(slide),
+                        ((vfix.probe(slide) or {}).get("duration") or 0)))
+                else:
+                    info = _ytdlp_download_with_fallback(jobdir, job, mode, height, playlist_all)
+                    job["title"] = (info or {}).get("title") or job.get("title") or "file"
+                    found = newest_file(jobdir, mode)
+                    if not found:
+                        raise RuntimeError("file hasil unduhan tidak ditemukan")
+                    path, size = found
             # anti "0:00" — jangan pernah kirim container mentah
             if mode in ("video", "sub"):
                 path, size = normalize_media(path, job)

@@ -1,106 +1,176 @@
 ==========================================================
-PERBAIKAN "VIDEO 0 DURASI" — ECLIPSE TELEGRAM BOT
+PERBAIKAN "VIDEO 0 DURASI / GAGAL DINORMALISASI"
+ECLIPSE TELEGRAM BOT — versi 2
 ==========================================================
 
-Kenapa sebelumnya masih 0:00
+Ringkas: sekarang bot bisa dua kasus sekaligus.
+
+  A) HLS berisi potongan VIDEO (.ts yang namanya kadang
+     ditulis .jpeg)  -> di-remux jadi MP4 asli
+  B) HLS berisi GAMBAR (slideshow)  -> gambar disusun ulang
+     jadi MP4 sesuai durasi tiap potongan  <-- BARU
+
+Kasus B inilah yang bikin pesan
+"video tidak bisa dinormalisasi (tetap 0 durasi)".
+
+
+Kenapa kasus B gagal (link yang kamu kirim)
 ----------------------------------------------------------
-File video_fix.py sebenarnya SUDAH ada di project, TAPI
-bot.py TIDAK PERNAH meng-import-nya. Jadi semua video
-tetap dikirim dalam bentuk aslinya.
+Isi index.m3u8-nya BUKAN potongan video, tapi gambar:
 
-Akar masalahnya ada di link .m3u8 (HLS):
+  #EXTINF:16.666667,
+  img0.jpeg
+  #EXTINF:8.333333,
+  img1.jpeg
+  ... (sampai img61.jpeg)
 
-  1. yt-dlp mengunduh semua potongan .ts (MPEG-TS)
-  2. Potongan itu disambung mentah, lalu HANYA namanya
-     diganti jadi ".mp4"
-  3. Isi file tetap MPEG-TS, bukan MP4
-  4. Telegram tidak bisa membaca durasi MPEG-TS
-     -> tampil 0:00, padahal file 90 MB dan sebenarnya
-        bisa diputar kalau dibuka di pemutar lokal
+Kalau file gambarnya diperiksa: benar-benar JPEG 800x420.
+ffmpeg bisa membaca durasi totalnya dari EXTINF (10:15),
+tapi tidak tahu ukuran gambarnya ("unspecified size"),
+jadi penulisan MP4 gagal:
 
-Jadi bot melapor "terkirim satu file utuh" (memang
-berhasil upload), tapi Telegram tidak tahu durasinya.
+  [hls] Duration: 00:10:15.27
+  Stream #0:0 Video: mjpeg, none, 25 tbr
+  [mp4] dimensions not set
+  Could not write header -> 0 durasi
+
+yt-dlp pun tidak bisa menyelamatkan: dia hanya menghasilkan
+format "mp4 unknown" yang isinya tetap gambar-gambar itu.
 
 
-Yang sudah diperbaiki
+Cara kerja perbaikan (video_fix.py)
 ----------------------------------------------------------
-File yang berubah HANYA: bot.py
+build_slideshow(url):
 
-1) import video_fix sebagai vfix
-   -> modul yang lama nganggur sekarang benar-benar dipakai
+  1. ambil playlist .m3u8
+     - kalau itu master playlist -> pilih varian terbaik
+     - dukung link proxy ?upstream=<playlist> (Cloudflare
+       worker), jadi URL segmen tetap lewat proxy
+  2. intip 128 byte pertama segmen -> JPEG / PNG / WebP / GIF
+     kalau ternyata potongan video biasa -> batal, pakai
+     jalur lama (tidak mengganggu link yang sudah normal)
+  3. unduh semua gambar, 6 sekaligus, retry 3x
+  4. susun file daftar ffconcat:
+        file 'f00000.jpg'
+        duration 16.666667
+        file 'f00001.jpg'
+        duration 8.333333
+        ...
+  5. encode jadi MP4:
+        -f concat -fps_mode cfr -r 25
+        libx264 crf 23, yuv420p, +faststart
+     semua gambar disamakan ukurannya (scale + pad), jadi
+     tidak pecah walau ukuran aslinya beda
+  6. kalau playlist punya track audio terpisah
+     (#EXT-X-MEDIA:TYPE=AUDIO) -> audio ikut digabung
+  7. hasil dicek ffprobe: durasi > 0,5 detik dan ada gambar
+     baru dianggap berhasil. Kalau tidak -> None -> bot
+     memakai jalur biasa, dan kalau tetap gagal bot bilang
+     gagal dengan jujur (tidak pernah kirim 0:00)
 
-2) Fungsi baru: normalize_media(path, job)
-   Dipanggil otomatis setelah unduhan selesai, SEBELUM kirim:
-   - cek container pakai ffprobe
-   - kalau mpegts / flv / matroska / webm / durasi < 0,5 detik
-     -> remux ke MP4 asli (moov di depan, +faststart,
-        bitstream filter aac_adtstoasc)
-   - remux pakai "-c copy" = TANPA turun kualitas, cuma
-     0,3 detik untuk file 90 MB
-   - kalau copy gagal -> transcode libx264 (jaring pengaman)
-   - kalau setelah remux durasi masih 0 -> LEMPAR ERROR
-     (bot bilang gagal, TIDAK pernah kirim file 0:00 lagi)
-
-3) Fungsi baru: _video_meta(path)
-   Kirim parameter duration / width / height ke sendVideo.
-   Ini kunci kedua: walau Telegram malas baca container,
-   durasi yang ditampilkan tetap benar.
-
-4) upload(): tambah thumbnail (frame detik ke-1) supaya
-   preview video ada gambarnya, bukan kotak hitam.
-
-5) Kalau mode = video/sub -> normalize_media selalu jalan.
-   Mode audio/doc tidak disentuh.
+Durasi yang dikirim ke Telegram dihitung dari hasil ffprobe,
+jadi angka di chat langsung benar (bukan 0:00).
 
 
-Hasil uji (link yang kamu kirim)
+Hasil uji
 ----------------------------------------------------------
-SEBELUM : format=mpegts   duration=663.78s  -> tampil 0:00
-SESUDAH : format=mp4      duration=663.78s  -> tampil 11:03
-Ukuran  : 99.001.552 byte -> 94.557.123 byte (kualitas sama)
-Thumbnail: berhasil dibuat (13 KB)
-Waktu proses: 0,34 detik
+Link 1 (yang kamu kirim sekarang):
+  702eddf4-ae77-4056-8a9f-5d72f24715d8
+  SEBELUM : Gagal — "video tidak bisa dinormalisasi
+            (tetap 0 durasi)"
+  SESUDAH : MP4 h264 800x420, durasi 623,56 detik
+            (tampil 10:23), ukuran 5,2 MB
+            waktu proses ± 6 detik
 
-Uji kasus lain:
-  - MP4 valid          -> dilewati, tidak di-remux (cepat)
-  - file 0 byte        -> gagal jujur, tidak dikirim
-  - file bukan video   -> gagal jujur, tidak dikirim
-  - file tidak ada     -> gagal jujur, tidak dikirim
+Link 2 (kasus sebelumnya, masih gaya sama):
+  7b028356-fc30-49a9-a8e5-01f310e0e638
+  SESUDAH : MP4 h264 800x420, durasi 672 detik (11:12)
+
+Link 2 versi proxy worker:
+  https://white-sea-3acb.help-d5c.workers.dev/?upstream=...
+  SESUDAH : MP4 h264 404x720, durasi 664 detik (11:04)
+
+Uji tidak merusak yang lain:
+  - HLS potongan video biasa (mis. test-streams.mux.dev)
+    -> jalur slideshow TIDAK dipakai, tetap jalur lama
+  - MP4 yang sudah valid -> dilewati, tidak diproses ulang
+  - file 0 byte / bukan video / tidak ada -> gagal jujur
+  - semua hasil lolos decode penuh (ffmpeg -f null) tanpa
+    error
+
+
+File yang berubah
+----------------------------------------------------------
+1) video_fix.py   <- perbaikan utama (wajib diganti)
+2) bot.py         <- 1 titik tambahan di worker(), supaya
+                     build_slideshow dipanggil sebelum
+                     yt-dlp
 
 
 Cara pasang
 ----------------------------------------------------------
-Cukup ganti bot.py dengan yang ada di dalam zip ini
-(video_fix.py tetap harus ada di folder yang sama).
+Taruh dua file dari zip ini di folder bot (satu folder,
+berdampingan):
+
+    bot.py
+    video_fix.py
+    requirements.txt
+
+Lalu:
 
     pip install -r requirements.txt
-    python3 bot.py
+    python3 bot.py     (atau restart service / redeploy)
 
-Syarat wajib: ffmpeg & ffprobe harus terpasang di server.
-Kalau tidak ada ffmpeg, remux tidak jalan dan bot akan
-menolak kirim (lebih baik gagal jujur daripada 0:00).
-Cek dengan:  ffmpeg -version
+Syarat wajib: ffmpeg + ffprobe ada di server.
+  Cek: ffmpeg -version
+Railway (repo ini sudah benar): nixpacks.toml punya
+aptPkgs = ["ffmpeg"], Dockerfile juga memasang ffmpeg.
+Kalau pakai image sendiri, pastikan ffmpeg ikut di-install.
 
-Untuk Railway / Docker / Nixpacks, tambahkan ffmpeg ke
-daftar paket. Contoh nixpacks.toml:
-
-    [phases.setup]
-    aptPkgs = ["ffmpeg"]
-
-Contoh Dockerfile:
-
-    RUN apt-get update && apt-get install -y ffmpeg
+Tanpa ffmpeg: bot akan menolak mengirim (gagal jujur),
+bukan mengirim video 0:00.
 
 
-Kalau nanti masih 0:00
+Kalau kamu sudah mengubah bot.py sendiri
 ----------------------------------------------------------
-Cek log, cari baris [norm]. Yang harus muncul:
+Jangan timpa. Cukup tambahkan blok ini di dalam worker(),
+tepat di bagian "else:" sebelum
+_ytdlp_download_with_fallback(jobdir, job, mode, height,
+playlist_all) dipanggil:
 
-    [norm] <nama file>: format=mpegts dur=663.78 -> remux MP4
-    [norm] OK -> fix_xxxx.mp4 (663.8s, 90.2 MB)
-    [upload] meta 404x720 664s (mov,mp4,m4a,3gp,3g2,mj2)
+    slide = None
+    if mode in ("video", "sub"):
+        try:
+            def _prog(done, total):
+                job["stage"] = "downloading"
+                job["pct"] = (done * 100.0 / total) if total else 0.0
+            slide = vfix.build_slideshow(job["url"], jobdir,
+                                         on_progress=_prog)
+        except Exception as e:
+            log("[slideshow] %s" % str(e)[:160])
 
-Kalau baris [norm] TIDAK muncul -> bot.py lama masih
-kepakai (salah folder / belum di-restart).
-Kalau muncul "format=mpegts" tapi lalu error -> ffmpeg
-belum terpasang di server.
+    if slide and os.path.getsize(slide) > 0:
+        path, size = slide, os.path.getsize(slide)
+        job["pct"] = 100.0
+    else:
+        info = _ytdlp_download_with_fallback(jobdir, job, mode,
+                                             height, playlist_all)
+        ... (sisanya seperti biasa)
+
+
+Cek log saat mengunduh link seperti ini
+----------------------------------------------------------
+Yang harus muncul:
+
+    [slideshow] siap: video.mp4 (623.6s)
+
+Kalau munculnya masih:
+
+    ❌ Gagal mengunduh.
+    video tidak bisa dinormalisasi (tetap 0 durasi)
+
+berarti video_fix.py lama masih terpakai (folder salah /
+service belum di-restart), atau ffmpeg tidak terpasang.
+
+Kalau link memang mati (404 / segmen hilang), bot tetap
+bilang gagal — itu memang seharusnya, bukan bug.

@@ -16,6 +16,11 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
+import sys
+import time
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, asdict
 from typing import Optional
 
@@ -186,7 +191,7 @@ def _ffmpeg_direct(url: str, workdir: str, referer: str = "") -> Optional[str]:
     if referer:
         cmd += ["-referer", referer]
     cmd += ["-allowed_extensions", "ALL",
-            "-protocol_whitelist", "file,http,https,tcp,tls,crypto,pipe",
+            "-protocol_whitelist", "file,http,https,tcp,tls,crypto,pipe,httpproxy",
             "-i", url,
             "-map", "0:v:0?", "-map", "0:a:0?",
             "-c", "copy", "-bsf:a", "aac_adtstoasc",
@@ -194,6 +199,276 @@ def _ffmpeg_direct(url: str, workdir: str, referer: str = "") -> Optional[str]:
     rc, _, _ = _run(cmd, timeout=5400)
     if rc == 0 and os.path.isfile(out) and is_valid(out):
         return out
+    # codec/container aneh -> encode ulang, jangan menyerah di copy
+    cmd2 = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+            "-user_agent", UA]
+    if referer:
+        cmd2 += ["-referer", referer]
+    cmd2 += ["-allowed_extensions", "ALL",
+             "-protocol_whitelist", "file,http,https,tcp,tls,crypto,pipe,httpproxy",
+             "-i", url, "-map", "0:v:0?", "-map", "0:a:0?",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out]
+    rc, _, _ = _run(cmd2, timeout=9000)
+    if rc == 0 and os.path.isfile(out) and is_valid(out):
+        return out
+    return None
+
+
+
+# ---------------------------------------------------------------------------
+# HLS "slideshow": playlist yang isinya GAMBAR, bukan potongan video.
+#
+# Kasus nyata: index.m3u8 berisi img0.jpeg..img61.jpeg, masing-masing dengan
+# #EXTINF 8-17 detik. ffmpeg bisa baca durasi totalnya, tapi tidak tahu ukuran
+# gambarnya ("unspecified size"), jadi penulisan MP4 gagal -> hasil 0 detik.
+# Solusi: unduh gambarnya, susun ulang pakai concat demuxer + durasi tiap
+# gambar, encode jadi MP4 H.264 yang durasinya kebaca Telegram.
+# ---------------------------------------------------------------------------
+
+IMAGE_MAGIC = ((b"\xff\xd8\xff", ".jpg"), (b"\x89PNG\r\n\x1a\n", ".png"),
+               (b"GIF8", ".gif"), (b"BM", ".bmp"))
+
+
+def _headers(referer="", extra=None):
+    h = {"User-Agent": UA, "Accept": "*/*"}
+    if referer:
+        h["Referer"] = referer
+    if extra:
+        h.update(extra)
+    return h
+
+
+def _http_get(url, referer="", timeout=60, extra=None):
+    req = urllib.request.Request(url, headers=_headers(referer, extra))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+KNOWN_PLATFORMS = ("youtube.com", "youtu.be", "instagram.com", "tiktok.com",
+                   "facebook.com", "fb.watch", "twitter.com", "x.com", "vimeo.com",
+                   "dailymotion.com", "twitch.tv", "bilibili.com", "douyin.com",
+                   "spotify.com", "soundcloud.com")
+
+
+def is_playlist_url(url):
+    """True kalau URL ini kemungkinan playlist HLS (murah, tanpa unduh isi)."""
+    low = (url or "").lower()
+    if ".m3u8" in low or "m3u8" in low:
+        return True
+    if not low.startswith("http"):
+        return False
+    # platform besar: hampir pasti bukan HLS langsung, jangan buang waktu HEAD
+    if any(d in low for d in KNOWN_PLATFORMS):
+        return False
+    try:
+        req = urllib.request.Request(url, headers=_headers(), method="HEAD")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            ct = (r.headers.get("Content-Type") or "").lower()
+        return "mpegurl" in ct or "m3u8" in ct
+    except Exception:
+        return False
+
+
+def _resolve_seg(base_url, seg):
+    """Resolve nama segmen relatif. Mendukung proxy ?upstream=<playlist>."""
+    if not seg:
+        return seg
+    u = urllib.parse.urlsplit(base_url)
+    qs = urllib.parse.parse_qs(u.query)
+    up = (qs.get("upstream") or [None])[0]
+    if up:
+        qs["upstream"] = [urllib.parse.urljoin(up, seg)]
+        return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path,
+                                        urllib.parse.urlencode(qs, doseq=True), ""))
+    return urllib.parse.urljoin(base_url, seg)
+
+
+def parse_playlist(text, base_url):
+    """-> (segmen [(url, durasi)], audio_url, varian [url])"""
+    segs, variants = [], []
+    dur = None
+    audio = None
+    want_variant = False
+    for raw_line in text.splitlines():
+        ln = raw_line.strip()
+        if not ln:
+            continue
+        low = ln.lower()
+        if low.startswith("#ext-x-media:"):
+            if "type=audio" in low:
+                m = re.search(r'uri\s*=\s*"([^"]+)"', ln, re.I)
+                if m:
+                    audio = _resolve_seg(base_url, m.group(1))
+        elif low.startswith("#ext-x-stream-inf"):
+            want_variant = True
+        elif low.startswith("#extinf:"):
+            try:
+                dur = float(low.split(":", 1)[1].split(",")[0])
+            except (ValueError, IndexError):
+                dur = None
+        elif low.startswith("#"):
+            continue
+        elif want_variant:
+            variants.append(_resolve_seg(base_url, ln))
+            want_variant = False
+        else:
+            segs.append((_resolve_seg(base_url, ln),
+                         dur if (dur and dur > 0) else 4.0))
+            dur = None
+    return segs, audio, variants
+
+
+def _sniff_kind(url, referer=""):
+    """Lihat 64 byte pertama segmen -> ekstensi gambar, atau None kalau video."""
+    try:
+        head = _http_get(url, referer, timeout=30, extra={"Range": "bytes=0-127"})[:128]
+    except Exception:
+        return None
+    for magic, ext in IMAGE_MAGIC:
+        if head.startswith(magic):
+            return ext
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def _grab_segment(url, path, referer):
+    for attempt in range(3):
+        try:
+            data = _http_get(url, referer, timeout=120)
+            if data:
+                with open(path, "wb") as f:
+                    f.write(data)
+                if os.path.getsize(path) > 0:
+                    return True
+        except Exception:
+            pass
+        time.sleep(1 + attempt * 2)
+    return False
+
+
+def _image_size(path):
+    rc, out, _ = _run([FFPROBE, "-v", "error", "-select_streams", "v:0",
+                       "-show_entries", "stream=width,height", "-of", "json", path], timeout=60)
+    try:
+        s = json.loads(out)["streams"][0]
+        return int(s["width"]), int(s["height"])
+    except Exception:
+        return 0, 0
+
+
+def build_slideshow(url, workdir=None, referer="", max_segments=6000, on_progress=None):
+    """HLS berisi gambar -> MP4. Return path, atau None kalau bukan kasus ini."""
+    if not is_playlist_url(url):
+        return None
+    try:
+        text = _http_get(url, referer, timeout=60).decode("utf-8", "replace")
+    except Exception as e:
+        log_line = "[slideshow] playlist gagal diambil: %s" % str(e)[:120]
+        print(log_line, file=sys.stderr)
+        return None
+    if "#EXTM3U" not in text.upper():
+        return None
+
+    segs, audio, variants = parse_playlist(text, url)
+    if not segs and variants:
+        return build_slideshow(variants[-1], workdir, referer, max_segments, on_progress)
+    if not segs:
+        return None
+    ext = _sniff_kind(segs[0][0], referer)
+    if not ext:
+        return None                       # segmen video biasa -> jalur lama
+
+    if len(segs) > max_segments:
+        segs = segs[:max_segments]
+
+    tmp = workdir is None
+    root = workdir or tempfile.mkdtemp(prefix="vslide-")
+    frames = os.path.join(root, "frames")
+    os.makedirs(frames, exist_ok=True)
+
+    def job(i, u):
+        path = os.path.join(frames, "f%05d%s" % (i, ext))
+        return (u, path, referer), path
+
+    ok, total = [], len(segs)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {}
+        for i, (u, _d) in enumerate(segs):
+            args, path = job(i, u)
+            futs[pool.submit(_grab_segment, *args)] = (i, path)
+        done = 0
+        for fut in as_completed(futs):
+            i, path = futs[fut]
+            done += 1
+            try:
+                if fut.result() and os.path.getsize(path) > 0:
+                    ok.append((i, path))
+            except Exception:
+                pass
+            if on_progress:
+                try:
+                    on_progress(done, total)
+                except Exception:
+                    pass
+
+    if len(ok) < max(1, int(total * 0.5)):
+        print("[slideshow] segmen gagal diunduh: %d/%d" % (total - len(ok), total), file=sys.stderr)
+        return None
+    ok.sort(key=lambda x: x[0])
+
+    # semua gambar disamakan ukurannya biar concat tidak pecah
+    w, h = _image_size(ok[0][1])
+    if w <= 0 or h <= 0:
+        return None
+    w, h = (w // 2) * 2, (h // 2) * 2
+
+    listfile = os.path.join(root, "slide.ffconcat")
+    with open(listfile, "w", encoding="utf-8") as f:
+        f.write("ffconcat version 1.0\n")
+        for idx, (i, path) in enumerate(ok):
+            dur = segs[i][1]
+            f.write("file '%s'\n" % path.replace("'", "'\\''"))
+            f.write("duration %.6f\n" % dur)
+        f.write("file '%s'\n" % ok[-1][1].replace("'", "'\\''"))
+
+    audio_path = None
+    if audio:
+        audio_path = os.path.join(root, "audio.m4a")
+        rc, _, _ = _run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+                         "-user_agent", UA,
+                         "-protocol_whitelist",
+                         "file,http,https,tcp,tls,crypto,pipe,httpproxy",
+                         "-i", audio, "-vn", "-c:a", "aac", "-b:a", "128k", audio_path],
+                        timeout=3600)
+        if rc != 0 or not os.path.isfile(audio_path) or os.path.getsize(audio_path) == 0:
+            audio_path = None
+
+    out = os.path.join(root, "slideshow.mp4")
+    vf = ("scale=%d:%d:force_original_aspect_ratio=decrease,"
+          "pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p" % (w, h, w, h))
+    base = [FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-i", listfile]
+    if audio_path:
+        base += ["-i", audio_path]
+    tail = ["-map", "0:v:0"] + (["-map", "1:a:0"] if audio_path else [])
+    tail += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+             "-pix_fmt", "yuv420p", "-g", "50"]
+    if audio_path:
+        tail += ["-c:a", "aac", "-b:a", "128k", "-shortest"]
+    tail += ["-movflags", "+faststart", out]
+
+    for fps_flag in (["-fps_mode", "cfr", "-r", "25"], ["-vsync", "cfr", "-r", "25"]):
+        cmd = base[:] + fps_flag + tail
+        rc, _, err = _run(cmd, timeout=7200)
+        if rc == 0 and is_valid(out):
+            return out
+        print("[slideshow] encode gagal (%s): %s" % (fps_flag[0], err.strip()[:200]),
+              file=sys.stderr)
+
+    if tmp and not is_valid(out):
+        shutil.rmtree(root, ignore_errors=True)
     return None
 
 
@@ -206,7 +481,12 @@ def build(url: str, workdir: Optional[str] = None, title: str = "",
         tmp = True
     os.makedirs(workdir, exist_ok=True)
 
-    raw = _ytdlp(url, workdir) or _ffmpeg_direct(url, workdir, referer)
+    raw = None
+    if is_playlist_url(url):
+        # HLS berisi gambar (slideshow) tidak akan pernah jadi MP4 lewat yt-dlp/ffmpeg biasa
+        raw = build_slideshow(url, workdir, referer=referer)
+    if not raw:
+        raw = _ytdlp(url, workdir) or _ffmpeg_direct(url, workdir, referer)
     if not raw:
         raise CleanError("Sumbernya tidak mengirim isi video (potongannya kosong/404/mati).")
 
