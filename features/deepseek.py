@@ -1,6 +1,6 @@
 """
 deepseek.py — multi-provider AI + uncensored prompt (BG Bot) + fallback aman.
-urutan: BG Bot -> OpenRouter -> OVH -> LLM7 -> Pollinations -> AI Horde -> DDG -> Ollama -> Venice
+urutan: BG Bot -> Venice -> OpenRouter -> OVH -> LLM7 -> Pollinations -> AI Horde -> DDG -> Ollama
 """
 import os
 import re
@@ -10,7 +10,7 @@ import requests
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIMEOUT = 90
 
-BG_URL = "https://bansos.gratis/v1/chat/completions"
+BG_URL = (os.environ.get("BG_URL") or "https://bansos.gratis/v1/chat/completions").strip()
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OVH_URL = "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions"
 OVH_MODEL = "Meta-Llama-3_3-70B-Instruct"
@@ -23,6 +23,7 @@ HORDE_MODEL = "koboldcpp/Llama-3.2-1B-Instruct"
 DDG_STATUS = "https://duckduckgo.com/duckchat/v1/status"
 DDG_CHAT = "https://duckduckgo.com/duckchat/v1/chat"
 DDG_MODEL = "gpt-4o-mini"
+VENICE_URL = "https://api.venice.ai/api/v1/chat/completions"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/125.0 Safari/537.36")
@@ -113,10 +114,13 @@ def set_model(uid, model: str) -> str:
     if m in ("bg", "deepseek-uncensored"):
         USER_MODEL[uid] = "bg"
         return f"model diset ke `bg` ({BG_MODEL} uncensored)"
+    if m == "venice":
+        USER_MODEL[uid] = "venice"
+        return "model diset ke `venice` (venice-uncensored)"
     if m == "openrouter":
         USER_MODEL[uid] = "openrouter"
         return f"model diset ke `openrouter` ({OPENROUTER_MODEL})"
-    return "pilihan: bg / openrouter"
+    return "pilihan: bg / venice / openrouter"
 
 
 def _post(url, key, payload, timeout=TIMEOUT, extra_headers=None):
@@ -171,6 +175,29 @@ def _call_bg_uncensored(messages):
         except Exception:
             return None
     print(f"[bg] HTTP {r.status_code}: {r.text[:200]}", flush=True)
+    return None
+
+
+# ---------------- Venice (uncensored) ----------------
+def _call_venice(messages):
+    if not VENICE_KEY:
+        return None
+    msgs = _sanitize(messages)
+    payload = {
+        "model": "venice-uncensored",
+        "messages": msgs,
+        "temperature": 0.85,
+        "max_tokens": 2048,
+    }
+    r = _post(VENICE_URL, VENICE_KEY, payload)
+    if r is None:
+        return None
+    if r.status_code == 200:
+        try:
+            return r.json()["choices"][0]["message"]["content"]
+        except Exception:
+            return None
+    print(f"[venice] HTTP {r.status_code}: {r.text[:200]}", flush=True)
     return None
 
 
@@ -329,28 +356,14 @@ def _call_local_ollama(messages):
     return None
 
 
-# ---------------- Venice ----------------
-def _call_venice(messages):
-    if not VENICE_KEY:
-        return None
-    msgs = _sanitize(messages)
-    payload = {"model": "venice-uncensored", "messages": msgs, "temperature": 0.8, "max_tokens": 2048}
-    r = _post("https://api.venice.ai/api/v1/chat/completions", VENICE_KEY, payload)
-    if r is None:
-        return None
-    if r.status_code == 200:
-        try:
-            return r.json()["choices"][0]["message"]["content"]
-        except Exception:
-            return None
-    print(f"[venice] HTTP {r.status_code}: {r.text[:180]}", flush=True)
-    return None
-
-
 # ---------------- chain ----------------
 def chat(messages, model="bg", **kw):
     m = (model or "bg").lower()
 
+    if m == "venice":
+        res = _call_venice(messages)
+        if res:
+            return res
     if m == "openrouter":
         res = _call_openrouter(messages)
         if res:
@@ -358,6 +371,7 @@ def chat(messages, model="bg", **kw):
 
     for fn in (
         _call_bg_uncensored,
+        _call_venice,
         _call_openrouter,
         _call_ovh,
         _call_llm7,
@@ -365,7 +379,6 @@ def chat(messages, model="bg", **kw):
         _call_aihorde,
         _call_ddg,
         _call_local_ollama,
-        _call_venice,
     ):
         try:
             res = fn(messages)
@@ -398,23 +411,23 @@ def handle_model_command(text: str, uid):
         return None
     parts = text.strip().split()
     if len(parts) == 1:
-        return f"model aktif: `{get_model(uid)}`\npilihan: bg / openrouter"
+        return f"model aktif: `{get_model(uid)}`\npilihan: bg / venice / openrouter"
     return set_model(uid, parts[1].lower())
 
 
 def test_connection():
     print(
         f"[ai] bg={'on' if BG_KEY else 'off'} ({BG_MODEL}) | "
+        f"venice={'on' if VENICE_KEY else 'off'} | "
         f"openrouter={'on' if OPENROUTER_KEY else 'off'} | "
-        f"ollama={'on' if (OLLAMA_URL and OLLAMA_MODEL) else 'off'} | "
-        f"venice={'on' if VENICE_KEY else 'off'}",
+        f"ollama={'on' if (OLLAMA_URL and OLLAMA_MODEL) else 'off'}",
         flush=True,
     )
     probe = [{"role": "system", "content": SYSTEM_PROMPT},
              {"role": "user", "content": "halo"},
              {"role": "assistant", "content": PREFILL}]
-    for name, fn in (("bg", _call_bg_uncensored), ("openrouter", _call_openrouter),
-                     ("ovh", _call_ovh), ("llm7", _call_llm7)):
+    for name, fn in (("bg", _call_bg_uncensored), ("venice", _call_venice),
+                     ("openrouter", _call_openrouter), ("ovh", _call_ovh)):
         try:
             r = fn(probe)
             if r:
