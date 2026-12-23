@@ -174,3 +174,60 @@ service belum di-restart), atau ffmpeg tidak terpasang.
 
 Kalau link memang mati (404 / segmen hilang), bot tetap
 bilang gagal — itu memang seharusnya, bukan bug.
+
+
+==========================================================
+TAMBAHAN (versi 3): LINK HALAMAN VIDEO, BUKAN LINK FILE
+==========================================================
+
+Sekarang bot menerima link HALAMAN, contoh:
+
+    https://www.indoav.com/video/<judul>
+
+Sebelumnya link seperti ini gagal karena halaman itu tidak
+berisi .m3u8 / .mp4 di HTML-nya. Pemutarnya memanggil API
+internal (/video/load/ dan /video/v/) yang jawabannya
+DIENKRIPSI (base64 dibalik + RC4), jadi URL asli tidak
+kelihatan di halaman.
+
+Cara kerjanya (video_fix.py):
+
+  resolve_page(url)
+    -> kalau host = indoav (indoav.com / indoav.app):
+         1. ambil halaman, cari kode video dari
+            data-filecode="..." (atau link /d/<kode>)
+         2. panggil API pemutar dengan tanda tangan
+            (signature) yang dibuat ulang di lokal
+         3. dekripsi jawabannya (base64 dibalik + RC4)
+         4. ambil URL .m3u8 / .mp4 dari hasil dekripsi
+    -> situs lain: pakai isi HTML biasanya kalau diminta
+       (resolve_page(url, generic=True))
+
+Kalau URL hasilnya m3u8 berisi gambar -> otomatis masuk
+jalur slideshow yang sudah ada (jadi hasil akhirnya tetap
+MP4 dengan durasi benar).
+
+Di bot.py:
+
+  - worker(): sebelum mengunduh, link halaman di-resolve
+    dulu ke URL media. Kalau hasilnya slideshow, bot juga
+    menulis catatan kecil di caption: sumber aslinya gambar
+    berurutan (bukan video utuh), jadi disusun jadi video.
+  - probe(): link halaman juga di-resolve dulu, jadi tombol
+    kualitas (360p/480p/…/MP3) tetap jalan di halaman ini.
+  - handle_message(): kalau probe gagal karena halaman tidak
+    punya metadata format, bot tetap lanjut ke jalur
+    slideshow/HLS (tidak langsung bilang gagal).
+
+Hasil uji (link yang kamu kirim):
+
+    https://www.indoav.com/video/bokep-ngewe-pacar-temen-cantik-selalu-ingin-puas
+    -> media : https://www.pasrahh.com/702eddf4-.../index.m3u8
+    -> hasil : MP4 H.264 800x420, durasi 624 detik (10:24),
+               ukuran 4,9 MB, waktu proses ± 25 detik
+
+Tidak ada nama video / kode yang di-hardcode: kode video
+diambil dari halaman tiap link, jadi link lain di situs
+yang sama ikut jalan. Kalau situsnya mengganti script
+pemutarnya, bagian decode di video_fix.py yang perlu
+disesuaikan.

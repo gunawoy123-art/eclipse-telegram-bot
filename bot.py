@@ -42,7 +42,6 @@ from features.router import dispatch as route_dispatch  # noqa: E402
 from features import deepseek as ds  # noqa: E402
 from features import extras  # noqa: E402
 from features import commands  # noqa: E402
-from features import indoav as indoav_src  # noqa: E402
 
 # ---------------------------------------------------------------- config ----
 DL_DIR = os.path.join(BASE, "downloads")
@@ -668,14 +667,17 @@ def base_opts(jobdir):
     return o
 
 
-def probe(url, headers=None):
+def probe(url):
+    # link halaman (mis. indoav.com/video/...) -> URL media aslinya dulu
+    try:
+        url = vfix.resolve_page(url) or url
+    except Exception as e:
+        log("[resolve] %s" % str(e)[:140])
     if looks_direct(url):
         meta = direct_head(url)
         if meta:
             return direct_info(url, meta)
     o = base_opts(DL_DIR)
-    if headers:
-        o["http_headers"] = dict(o.get("http_headers") or {}, **headers)
     o.update({"skip_download": True, "noplaylist": False, "extract_flat": "in_playlist"})
     try:
         with yt_dlp.YoutubeDL(o) as ydl:
@@ -715,10 +717,6 @@ def build_dl_opts(job, mode, height, playlist_all):
     jobdir = os.path.join(DL_DIR, jid)
     os.makedirs(jobdir, exist_ok=True)
     o = base_opts(jobdir)
-    if job.get("headers"):
-        o["http_headers"] = dict(o.get("http_headers") or {}, **job["headers"])
-    if job.get("force_name"):
-        o["outtmpl"] = os.path.join(jobdir, job["force_name"] + ".%(ext)s")
     o["noplaylist"] = not playlist_all
     if playlist_all:
         o["playlistend"] = 10
@@ -755,8 +753,6 @@ def try_embed_subs(job, video_path):
     jobdir = os.path.dirname(video_path)
     try:
         o = base_opts(jobdir)
-        if job.get("headers"):
-            o["http_headers"] = dict(o.get("http_headers") or {}, **job["headers"])
         o.update({"skip_download": True, "writesubtitles": True, "writeautomaticsub": True,
                   "subtitleslangs": ["id", "en", "en-orig"],
                   "subtitlesformat": "vtt/srt/best", "noplaylist": True})
@@ -1124,16 +1120,20 @@ def worker():
         job["stage"] = "downloading"
         job["pct"] = 0.0
         try:
-            # token stream IndoAV bisa kedaluwarsa → segarkan tepat sebelum unduh
-            if job.get("src_url"):
-                try:
-                    job["url"] = indoav_src.resolve(job["src_url"])["url"]
-                except Exception as e:
-                    log("[indoav] refresh gagal: %s" % str(e)[:120])
             if (job.get("info") or {}).get("_direct"):
                 job["title"] = job.get("title") or job["info"].get("title") or "media"
                 path, size = direct_download(job, mode)
             else:
+                # Link yang dikirim user kadang URL HALAMAN, bukan file media
+                # (contoh: indoav.com/video/<judul>). Cari dulu URL aslinya.
+                try:
+                    media = vfix.resolve_page(job["url"])
+                except Exception as e:
+                    media = None
+                    log("[resolve] %s" % str(e)[:140])
+                if media and media != job["url"]:
+                    log("[resolve] %s" % media[:120])
+                    job["url"] = media
                 # HLS yang isinya gambar (bukan potongan video): yt-dlp/ffmpeg biasa
                 # cuma menghasilkan file 0 detik. Jalur khusus ini menyusun ulang
                 # gambarnya jadi MP4 yang durasinya kebaca Telegram.
@@ -1159,6 +1159,7 @@ def worker():
                         pass
                     path, size = slide, os.path.getsize(slide)
                     job["title"] = base
+                    job["slideshow"] = True
                     job["pct"] = 100.0
                     log("[slideshow] siap: %s (%.1fs)" % (
                         os.path.basename(slide),
@@ -1246,6 +1247,7 @@ def deliver(job, path, size, mode):
              "atau pilih format 360p/MP3." % human(size))
 
 
+
 def _video_meta(path):
     """duration/width/height untuk sendVideo.
 
@@ -1269,6 +1271,8 @@ def _video_meta(path):
 def upload(job, path, size, mode):
     chat_id = job["chat_id"]
     cap = (job["title"] or os.path.basename(path))[:900]
+    if job.get("slideshow"):
+        cap += "\n\nℹ️ Sumber aslinya berupa gambar berurutan (bukan video utuh), jadi aku susun ulang jadi video supaya durasinya kebaca normal."
     fname = os.path.basename(path)
     ext = os.path.splitext(path)[1].lower()
     send_action(chat_id, "upload_video" if mode not in ("audio", "doc") else (
@@ -1561,20 +1565,6 @@ def handle_message(msg):
 
     url = m.group(0).rstrip(").,]")
 
-    # IndoAV tidak bisa dibaca yt-dlp → buka dulu di sini, hasilnya URL stream.
-    src_url, headers, pre_title = url, None, ""
-    if indoav_src.is_indoav(url):
-        try:
-            _r = indoav_src.resolve(url)
-        except Exception as e:
-            log("[indoav] %s" % str(e)[:200])
-            send(chat_id, "❌ Link IndoAV gagal dibuka.\n<code>%s</code>"
-                 % esc(str(e)[:160]), reply_to=mid)
-            return
-        url = _r["url"]
-        headers = _r.get("headers")
-        pre_title = _r.get("title") or ""
-
     with LOCK:
         cleanup_stale_pending()
         pend = sum(1 for j in PENDING.values() if j["chat_id"] == chat_id)
@@ -1589,17 +1579,12 @@ def handle_message(msg):
     store.bump(uid, "downloads")
     job = new_job(url, chat_id, uid, note_id)
     PENDING[job["id"]] = job
-    if headers:
-        job["headers"] = headers
-        job["src_url"] = src_url
-        job["force_name"] = re.sub(r"[^0-9A-Za-z._-]+", "_", pre_title)[:60] or "indoav"
-        job["title"] = pre_title
 
     def run_probe():
         try:
-            info = probe(url, job.get("headers"))
+            info = probe(url)
             job["info"] = info
-            job["title"] = job.get("title") or info.get("title") or ""
+            job["title"] = info.get("title") or ""
             if audio_first:
                 PENDING.pop(job["id"], None)
                 if ACTIVE_PER_USER.get(chat_id, 0) >= 1:
@@ -1611,6 +1596,23 @@ def handle_message(msg):
                 return
             edit(chat_id, note_id, info_text(job), menu_keyboard(job))
         except Exception as e:
+            # Halaman yang sumbernya playlist tanpa metadata format (mis. indoav):
+            # tetap lanjut unduh lewat jalur slideshow/HLS, jangan langsung nyerah.
+            media = None
+            try:
+                media = vfix.resolve_page(url)
+            except Exception:
+                media = None
+            if media:
+                job["url"] = media
+                job["info"] = {"id": "media", "title": "", "ext": "mp4"}
+                if ACTIVE_PER_USER.get(chat_id, 0) >= 1:
+                    edit(chat_id, note_id, "⏳ Antrean: <b>video</b>")
+                else:
+                    ACTIVE_PER_USER[chat_id] = ACTIVE_PER_USER.get(chat_id, 0) + 1
+                    edit(chat_id, note_id, "⬇️ Mengunduh video…")
+                Q.put((job["id"], "video", 0, False))
+                return
             PENDING.pop(job["id"], None)
             JOBS.pop(job["id"], None)
             log("[probe] %s" % str(e)[:200])

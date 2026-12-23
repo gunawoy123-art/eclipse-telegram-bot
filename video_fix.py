@@ -12,7 +12,10 @@ Semua langkah gagal = lempar CleanError, jadi bot bilang gagal (jujur), bukan "b
 import os
 import re
 import json
+import base64
+import random
 import shutil
+import string
 import subprocess
 import tempfile
 import unicodedata
@@ -472,6 +475,171 @@ def build_slideshow(url, workdir=None, referer="", max_segments=6000, on_progres
     return None
 
 
+# ---------------------------------------------------------------------------
+# RESOLVER HALAMAN -> FILE MEDIA
+#
+# Banyak situs tidak membagikan link .m3u8/.mp4. Yang dibagikan URL halaman
+# (contoh: https://www.indoav.com/video/<judul>). Pemutar di halaman itu
+# memanggil API internal, dan jawabannya DIENKRIPSI (base64 dibalik + RC4)
+# supaya tidak bisa diambil sembarangan. Fungsi di bawah membongkar jalur
+# itu dan mengembalikan URL media aslinya. Algoritma + kuncinya diambil dari
+# script pemutar publik situs itu sendiri (bukan dari server kita).
+# ---------------------------------------------------------------------------
+
+_RC4_KEY = "AD()*@Eak2930:F><AFZxmvnyucnf03-=+!@%(^_#%&)$*(%akhad"
+_MEDIA_EXT = re.compile(r"\.(mp4|mkv|webm|mov|ts|m3u8)(\?|$|&)", re.I)
+
+
+def _rc4_str(data, key):
+    """RC4 (sama persis dengan yang dipakai pemutar situsnya)."""
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + ord(key[i % len(key)])) % 256
+        s[i], s[j] = s[j], s[i]
+    i = j = 0
+    out = []
+    for ch in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(chr(ord(ch) ^ s[(s[i] + s[j]) % 256]))
+    return "".join(out)
+
+
+def _rev(s):
+    return s[::-1]
+
+
+def _b64e(s):
+    return base64.b64encode(s.encode("latin-1")).decode()
+
+
+def _b64d(s):
+    return base64.b64decode(s).decode("latin-1")
+
+
+def _post_form(url, body, referer="", timeout=40):
+    extra = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+             "X-REQUESTED-WITH": "official-app",
+             "X-Requested-With": "official-app"}
+    req = urllib.request.Request(url, data=body.encode(), headers=_headers(referer, extra),
+                                 method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _indoav_sig(code, mode="EM"):
+    """Tanda tangan yang dipakai API pemutar (berlaku beberapa detik)."""
+    t = time.localtime()
+    stamp = (":.e:%d/%d/%d@%d:%d:%d"
+             % (t.tm_mday, t.tm_mon, t.tm_year, t.tm_hour, t.tm_min, t.tm_sec))
+    rnd = "".join(random.choice(string.ascii_letters + string.digits) for _ in range(10))
+    inner = rnd + ":.a:" + _rev(code) + stamp + ":.s:" + mode
+    s = _rev(_b64e(inner))
+    s = _rc4_str(s, _RC4_KEY)
+    return _rev(_b64e(s))
+
+
+def _indoav_decode(text):
+    return _rc4_str(_b64d(_rev(text.strip())), _RC4_KEY)
+
+
+def _resolve_indoav(url):
+    """indoav.com / indoav.app -> URL m3u8 asli. None kalau tidak ketemu."""
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path or "/"
+    code = ""
+    m = re.search(r"/(?:d|e|v)/([A-Za-z0-9_-]{6,})", path)
+    if m and "/video/" not in path:
+        code = m.group(1)
+    page = ""
+    if not code or "/video/" in path:
+        for _ in range(3):
+            try:
+                page = (_http_get(url, referer=parts.scheme + "://" + (parts.netloc or ""),
+                                  timeout=40) or b"").decode("utf-8", "replace")
+            except Exception:
+                page = ""
+            m = re.search(r'data-filecode="([A-Za-z0-9_-]+)"', page)
+            if not m:
+                m = re.search(r"/(?:d|e)/([A-Za-z0-9_-]{6,})", page)
+            if m:
+                code = m.group(1)
+                break
+            time.sleep(1.0)
+    if not code:
+        return None
+
+    api = "https://www.indoav.com"
+    ref = api + "/d/" + code
+    # situs ini kadang menjawab dengan halaman iseng (anti-bot), jadi coba beberapa kali
+    for ep, extra in (("/video/load/", ""),
+                      ("/video/v/", "&origin=https%3A%2F%2Fwww.indoav.com")):
+        for _ in range(4):
+            sig = _indoav_sig(code)
+            q = urllib.parse.quote(sig, safe="")
+            try:
+                txt = _post_form(api + ep + sig + "/", "video=" + q + extra, referer=ref)
+            except Exception as e:
+                print("[resolve] api %s: %s" % (ep, str(e)[:120]), file=sys.stderr)
+                time.sleep(1.0)
+                continue
+            if len(txt.strip()) < 24 or txt.lstrip().startswith("<"):
+                time.sleep(0.8)
+                continue
+            try:
+                plain = _indoav_decode(txt)
+            except Exception:
+                time.sleep(0.8)
+                continue
+            m = re.search(r"https?://[^\s\"'<>]+\.(?:m3u8|mp4)[^\s\"'<>]*", plain)
+            if m:
+                return m.group(0)
+            break       # jawaban sah tapi bukan media (/video/v/ = daftar iklan)
+    return None
+
+
+def _resolve_generic(url):
+    """Halaman biasa: cari URL m3u8/mp4 di dalam HTML-nya."""
+    try:
+        html = (_http_get(url, referer=url, timeout=40) or b"").decode("utf-8", "replace")
+    except Exception:
+        return None
+    if not html:
+        return None
+    html = html.replace("\\/", "/")
+    for m in re.finditer(r"""https?://[^\s"'<>\\]+""", html):
+        u = m.group(0).rstrip(",;)")
+        if _MEDIA_EXT.search(u) and "m3u8" in u.lower():
+            return u
+    for m in re.finditer(r"""https?://[^\s"'<>\\]+""", html):
+        u = m.group(0).rstrip(",;)")
+        if _MEDIA_EXT.search(u):
+            return u
+    return None
+
+
+def resolve_page(url, generic=False):
+    """URL halaman -> URL media. None kalau bukan halaman yang dikenal."""
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except Exception:
+        return None
+    if not host:
+        return None
+    if any(d in host for d in KNOWN_PLATFORMS):
+        return None           # biar yt-dlp yang urus
+    try:
+        if "indoav" in host:
+            return _resolve_indoav(url)
+        if generic:
+            return _resolve_generic(url)
+    except Exception as e:
+        print("[resolve] %s: %s" % (host, str(e)[:140]), file=sys.stderr)
+    return None
+
+
 def build(url: str, workdir: Optional[str] = None, title: str = "",
           referer: str = "") -> VideoInfo:
     """url -> VideoInfo siap dikirim. Lempar CleanError kalau memang tidak ada isinya."""
@@ -481,12 +649,25 @@ def build(url: str, workdir: Optional[str] = None, title: str = "",
         tmp = True
     os.makedirs(workdir, exist_ok=True)
 
+    # link halaman (bukan file) -> cari dulu URL medianya
+    target = url
+    if not is_playlist_url(url) and not _MEDIA_EXT.search(urllib.parse.urlsplit(url).path or ""):
+        target = resolve_page(url) or url
+
     raw = None
-    if is_playlist_url(url):
+    if is_playlist_url(target):
         # HLS berisi gambar (slideshow) tidak akan pernah jadi MP4 lewat yt-dlp/ffmpeg biasa
-        raw = build_slideshow(url, workdir, referer=referer)
+        raw = build_slideshow(target, workdir, referer=referer)
     if not raw:
-        raw = _ytdlp(url, workdir) or _ffmpeg_direct(url, workdir, referer)
+        raw = _ytdlp(target, workdir) or _ffmpeg_direct(target, workdir, referer)
+    if not raw and target == url:
+        # terakhir: pindai HTML halaman buat cari file media yang tidak kelihatan
+        alt = resolve_page(url, generic=True)
+        if alt:
+            if is_playlist_url(alt):
+                raw = build_slideshow(alt, workdir, referer=referer)
+            if not raw:
+                raw = _ytdlp(alt, workdir) or _ffmpeg_direct(alt, workdir, referer)
     if not raw:
         raise CleanError("Sumbernya tidak mengirim isi video (potongannya kosong/404/mati).")
 
