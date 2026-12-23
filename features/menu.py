@@ -92,7 +92,7 @@ def kb_tools():
         [_btn("🔑 Password", "m|tools|pw"), _btn("📱 QR Code", "m|tools|qr")],
         [_btn("🔗 Shortlink", "a|short"), _btn("🧮 Kalkulator", "a|calc")],
         [_btn("🔤 Konversi teks", "m|tools|conv"), _btn("🔎 Cari info", "a|search")],
-        [_btn("📄 Analisis file", "a|fileinfo"), _btn("📦 APK Analyzer", "a|apk")],
+        [_btn("📦 APK Analyzer", "a|apk")],
         [_btn("📥 Info link", "m|dl")],
         [_btn("⬅️ Menu", "m|home")],
     ])
@@ -265,7 +265,6 @@ HELP_TEXT = (
     "/imagine &lt;prompt&gt; — buat gambar AI\n"
     "/translate &lt;teks&gt; — terjemahkan teks\n"
     "/summarize &lt;teks&gt; — ringkas teks\n"
-    "/analyze — analisis file yang dikirim\n"
     "/search &lt;kata&gt; — cari informasi\n\n"
     "<b>Downloader</b>\n"
     "Kirim tautan media yang didukung, lalu pilih format pada tombol yang muncul.\n\n"
@@ -522,11 +521,6 @@ def handle_command(uid, chat_id, mid, text):
                    reply_to=mid)
             return True
         return do_ai(uid, chat_id, "sum", rest_orig)
-    if cmd == "/analyze":
-        _set_state(uid, "file", None)
-        tg.say(chat_id, "📄 Kirim file .txt / .pdf / .docx yang mau dianalisis.", kb=_back(),
-               reply_to=mid)
-        return True
     if cmd == "/search":
         if not rest_orig:
             _set_state(uid, "search", None)
@@ -683,7 +677,6 @@ ASK = {
     "art": "📰 Kirim topik artikelnya.",
     "brain": "💡 Kirim topik brainstorming-nya.",
     "solve": "🧩 Kirim soalnya.",
-    "file": "📄 Kirim file .txt / .pdf / .docx.",
     "img": "🎨 Kirim deskripsi gambarnya.",
     "bg": "✂️ Kirim fotonya (sebagai foto/dokumen).",
     "vision": "🖼️ Kirim gambarnya.",
@@ -790,9 +783,6 @@ def handle_state(uid, chat_id, mid, st, text):
         return do_ai(uid, chat_id, extra, text)
     if act == "img":
         return do_image(uid, chat_id, extra or "imagine", text)
-    if act == "file":
-        tg.say(chat_id, "📄 Kirim file-nya sebagai dokumen ya (.txt/.pdf/.docx).", kb=_back())
-        return True
     if act == "vision":
         tg.say(chat_id, "🖼️ Kirim gambarnya sebagai foto.", kb=_back())
         return True
@@ -984,10 +974,6 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         _set_state(uid, "search")
         tg.say(chat_id, ASK["search"], kb=_back())
         return True
-    if act == "fileinfo":
-        _set_state(uid, "file")
-        tg.say(chat_id, ASK["file"], kb=_back())
-        return True
     if act == "apk":
         _set_state(uid, "apk")
         tg.say(chat_id, "📦 <b>APK / File Analyzer</b>\nKirim APK, DEX, SO, SMALI, SH, ZIP, atau file teks untuk pemeriksaan statis.\n\nAnalisis hanya membaca struktur dan metadata; tidak menjalankan file atau melewati lisensi/proteksi.", kb=_back())
@@ -1075,46 +1061,25 @@ def _static_file_report(path, name):
 
 # ----------------------------------------------------- dokumen & gambar -----
 def handle_document(uid, chat_id, mid, doc):
+    """Hanya untuk APK Analyzer. File biasa diabaikan tanpa laporan metadata."""
+    st = STATE.get(uid)
+    if not (st and st.get("action") == "apk" and time.time() - st["ts"] <= STATE_TTL):
+        return False
+    STATE.pop(uid, None)
     name = doc.get("file_name") or "file"
-    size = doc.get("file_size") or 0
-    if size > 20 * 1024 * 1024:
+    if (doc.get("file_size") or 0) > 20 * 1024 * 1024:
         tg.say(chat_id, "❌ File kebesaran (maks 20 MB).", kb=_back())
         return True
     path, err = tg.fetch_file(doc.get("file_id"), 20)
     if not path:
         tg.say(chat_id, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
         return True
-    st = STATE.get(uid)
-    analyzer_mode = bool(st and st.get("action") == "apk" and time.time() - st["ts"] <= STATE_TTL)
-    if analyzer_mode:
-        crack.LASTFILE[uid] = path
-        _edit_or_send(chat_id, None, _static_file_report(path, name),
-                      kb=_kb([[_btn("🧠 Lanjut analisis + patch (AI)", "a|crkfile")], [_btn("⬅️ Menu", "m|home")]]))
-        STATE.pop(uid, None)
-        store.log_event(uid, "static_file_analysis", name[:50])
-        return True
-    rep = tools.file_report(path, name)
-    if rep["empty"]:
-        tg.say(chat_id, "❌ Isi file tidak bisa dibaca (mungkin hasil scan/gambar).",
-               kb=_back())
-        return True
-    body = ("📄 <b>%s</b>\n\nJenis: %s\nUkuran: %.1f KB\nBaris: %d · Kata: %d · Karakter: %d\n\n"
-            "<b>Isi (awal):</b>\n<pre>%s</pre>") % (
-        tg.e(name[:60]), tg.e(rep["kind"]), rep["size"] / 1024.0,
-        rep["lines"], rep["words"], rep["chars"], tg.e(rep["head"][:2400]))
-    tg.say(chat_id, body[:3900], kb=_back())
-    store.log_event(uid, "file", name[:50])
-    if ai.ready():
-        out, e2 = ai.summarize(rep["head"] + ("\n...\n" + rep["tail"] if rep["tail"] else ""))
-        if out:
-            tg.say(chat_id, "📝 <b>Ringkasan</b>\n\n%s" % tg.e(_cut(out, 3500)), kb=_back())
-        else:
-            tg.say(chat_id, "⚠️ Ringkasan AI gagal: <code>%s</code>" % tg.e(str(e2)[:120]))
+    crack.LASTFILE[uid] = path
+    tg.say(chat_id, _static_file_report(path, name),
+           kb=_kb([[_btn("🧠 Lanjut analisis + patch (AI)", "a|crkfile")],
+                   [_btn("⬅️ Menu", "m|home")]]))
+    store.log_event(uid, "static_file_analysis", name[:50])
     return True
-
-
-def _is_text_doc(name):
-    return os.path.splitext(name)[1].lower() in (".txt", ".md", ".csv", ".pdf", ".docx", ".doc")
 
 
 def handle_photo(uid, chat_id, mid, photos):

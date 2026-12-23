@@ -22,11 +22,18 @@ def _clean(v: str) -> str:
     return v.strip().strip('"').strip("'").replace("\n", "").replace("\r", "").replace("\t", "").replace(" ", "")
 
 
+def _norm(k: str) -> str:
+    """Rapikan awalan key: 'SK-xxx' -> 'sk-xxx'."""
+    if k[:3].lower() == "sk-" and not k.startswith("sk-"):
+        k = "sk-" + k[3:]
+    return k
+
+
 def _load_key(var_names, file_names) -> str:
     for name in var_names:
         v = os.environ.get(name)
         if v:
-            k = _clean(v)
+            k = _norm(_clean(v))
             if k:
                 return k
     for fname in file_names:
@@ -41,13 +48,13 @@ def _load_key(var_names, file_names) -> str:
             pat = "|".join(re.escape(n) for n in var_names)
             m = re.search(rf"(?:{pat})\s*=\s*(.+)", txt)
             if m:
-                k = _clean(m.group(1))
+                k = _norm(_clean(m.group(1)))
                 if k:
                     return k
         else:
             for line in txt.splitlines():
-                k = _clean(line)
-                if k and k.startswith("sk-"):
+                k = _norm(_clean(line))
+                if k and k.lower().startswith("sk-"):
                     return k
     return ""
 
