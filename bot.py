@@ -3,6 +3,7 @@
 """
 ECLIPSE Telegram bot
 - auto-install Deno untuk yt-dlp YouTube JS challenge
+- AI lewat features/ai_chain.py (claude -> deepseek/BG -> paksa), anti-penolakan
 """
 import os
 import re
@@ -39,7 +40,7 @@ import menu  # noqa: E402
 import tools as ftools  # noqa: E402
 from features.tgapi import tg  # noqa: E402
 from features.router import dispatch as route_dispatch  # noqa: E402
-from features import deepseek as ds  # noqa: E402
+from features import ai_chain as ds  # noqa: E402  # >>> CLAUDE (dulu: deepseek)
 from features import extras  # noqa: E402
 from features import commands  # noqa: E402
 
@@ -426,6 +427,34 @@ def send(chat_id, text, kb=None, reply_to=None, markdown=True):
     if kb:
         p["reply_markup"] = json.dumps(kb)
     return api("sendMessage", **p)
+
+
+# >>> CLAUDE: jawaban AI bisa >4096 char (max_tokens 8192). Tanpa ini
+# sendMessage menolak dan jawaban panjang hilang.
+def send_long(chat_id, text, reply_to=None, limit=3900):
+    t = text or ""
+    if len(t) <= limit:
+        return send(chat_id, t, reply_to=reply_to)
+    blok, buf = [], ""
+    for par in t.split("\n\n"):
+        while len(par) > limit:
+            if buf:
+                blok.append(buf)
+                buf = ""
+            blok.append(par[:limit])
+            par = par[limit:]
+        if len(buf) + len(par) + 2 > limit:
+            if buf:
+                blok.append(buf)
+            buf = par
+        else:
+            buf = (buf + "\n\n" + par) if buf else par
+    if buf:
+        blok.append(buf)
+    first = None
+    for i, b in enumerate(blok):
+        first = send(chat_id, b, reply_to=reply_to if i == 0 else None) or first
+    return first
 
 
 def edit(chat_id, message_id, text, kb=None):
@@ -1537,6 +1566,9 @@ def handle_message(msg):
     m = URL_RE.search(text)
 
     if not m:
+        # >>> CLAUDE: ai_chain sudah menangani fallback claude -> deepseek -> paksa,
+        # jadi tidak ada lagi fallback manual di sini. send_long dipakai karena
+        # max_tokens 8192 bisa melewati batas 4096 karakter Telegram.
         if ds.ready():
             try:
                 hist = []
@@ -1549,7 +1581,7 @@ def handle_message(msg):
                     pass
                 answer = ds.ask(text, history=hist, uid=uid)
                 if answer:
-                    send(chat_id, answer, reply_to=mid)
+                    send_long(chat_id, answer, reply_to=mid)
                     try:
                         from features import agent as _agent
                         _agent.remember(uid, "u", text)
@@ -1558,7 +1590,7 @@ def handle_message(msg):
                         pass
                     return
             except Exception:
-                log("[deepseek] %s" % traceback.format_exc()[:300])
+                log("[ai] %s" % traceback.format_exc()[:300])
 
         send(chat_id, "Kirim link video ya, atau buka /menu untuk fitur lain.", reply_to=mid)
         return
