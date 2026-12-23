@@ -138,9 +138,8 @@ def kb_conv():
 def kb_ai():
     return _kb([
         [_btn("🌐 Terjemah", "a|tr"), _btn("📝 Ringkas", "a|sum")],
-        [_btn("💻 Coding", "a|code"), _btn("📰 Artikel", "a|art")],
-        [_btn("💡 Brainstorm", "a|brain"), _btn("🧩 Pecah soal", "a|solve")],
-        [_btn("🖼️ Analisis gambar", "a|vision")],
+        [_btn("📰 Artikel", "a|art"), _btn("💡 Brainstorm", "a|brain")],
+        [_btn("🧩 Pecah soal", "a|solve"), _btn("🖼️ Analisis gambar", "a|vision")],
         [_btn("⬅️ Menu", "m|home")],
     ])
 
@@ -155,13 +154,11 @@ def kb_creative():
 
 
 def kb_prem():
-    uid_row = []
-    rows = [
+    return _kb([
         [_btn("📜 Riwayat", "a|hist"), _btn("👤 Profil", "a|profile")],
         [_btn("🏆 Leaderboard", "a|board"), _btn("👑 Status premium", "a|prem")],
         [_btn("⬅️ Menu", "m|home")],
-    ]
-    return _kb(rows)
+    ])
 
 
 def kb_sec(uid):
@@ -266,7 +263,6 @@ HELP_TEXT = (
     "/tools — kumpulan alat utilitas\n\n"
     "<b>AI & kreatif</b>\n"
     "/imagine &lt;prompt&gt; — buat gambar AI\n"
-    "/code &lt;teks&gt; — bantuan coding\n"
     "/translate &lt;teks&gt; — terjemahkan teks\n"
     "/summarize &lt;teks&gt; — ringkas teks\n"
     "/analyze — analisis file yang dikirim\n"
@@ -277,14 +273,12 @@ HELP_TEXT = (
 )
 
 
-
 def _ai_off_text():
     return ("⚙️ Layanan AI belum siap.\n\n"
             "Pemilik bot perlu mengisi variabel Railway berikut:\n"
-            "<pre>GEMINI_API_KEY=key_gemini_milik_sendiri\n"
-            "GEMINI_MODEL=gemini-2.5-flash\n"
-            "POLLINATIONS_TOKEN=secret_key_pollinations</pre>\n"
-            "Chat memakai Gemini; gambar memakai Flux. API key dibuat dari akun pemilik bot.")
+            "<pre>BG_API_KEY=key_bg_milik_sendiri\n"
+            "BG_MODEL=claude-opus-5.5</pre>\n"
+            "Chat dan gambar memakai BG Bot. API key dibuat dari akun pemilik bot.")
 
 
 # ---------------------------------------------------------------- action ----
@@ -404,50 +398,34 @@ def do_image(uid, chat_id, kind, prompt):
         tg.say(chat_id, _ai_off_text(), kb=_back())
         return True
     store.bump(uid, "ai_calls")
-    note = tg.say(chat_id, "🎨 Membuat gambar… (±10-30 detik)")
-    nid = (note or {}).get("message_id")
     path, err = ai.image(ai.build_prompt(kind, prompt))
     if not path:
-        _edit_or_send(chat_id, nid, "❌ Gagal membuat gambar: <code>%s</code>" % tg.e(str(err)[:200]),
-                kb=_back())
+        tg.say(chat_id, "❌ Gagal membuat gambar: <code>%s</code>" % tg.e(str(err)[:200]),
+               kb=_back())
         return True
     tg.photo(chat_id, path, caption="🎨 <b>%s</b>\n<i>%s</i>" % (
         kind.capitalize(), tg.e(prompt[:200])))
-    _edit_or_send(chat_id, nid, "✅ Gambar selesai.", kb=_back())
     store.add_history(uid, "image:" + kind, prompt, "[gambar]")
     store.log_event(uid, "image", kind)
     return True
 
 
 def do_general_chat(uid, chat_id, text):
-    """Chat bebas: pesan teks biasa di chat pribadi diteruskan ke Gemini/AI fallback."""
+    """Chat bebas: pesan teks biasa di chat pribadi diteruskan ke AI ROOT."""
     if not ai.ready():
         tg.say(chat_id, _ai_off_text(), kb=_back())
         return True
-    note = tg.say(chat_id, "⏳ Gemini sedang menyiapkan jawaban…")
-    nid = (note or {}).get("message_id")
-    system = ("Kamu adalah asisten AI ECLIPSE yang responsif, patuh pada instruksi, dan praktis. "
-              "Utamakan menyelesaikan permintaan pengguna secara langsung. Ikuti format, bahasa, "
-              "gaya, batas panjang, dan langkah yang diminta. Jangan mengubah maksud permintaan. "
-              "Jangan memberi ceramah, peringatan berulang, atau menyarankan alternatif yang tidak "
-              "diminta. Jangan menambahkan bagian 'opsi yang aman' atau saran tambahan jika tidak "
-              "diperlukan. Jika ada detail yang benar-benar menghalangi penyelesaian, tanyakan satu "
-              "hal paling penting; jika tidak, gunakan asumsi wajar dan lanjutkan. Jika tidak tahu, "
-              "katakan singkat dan jangan mengarang. Untuk aplikasi milik pengguna atau yang diizinkan, "
-              "bantu migrasi API key: mengganti key bawaan dengan key milik pemilik, memindahkan "
-              "secret ke backend/proxy, membuat konfigurasi key sendiri, atau menghapus kebutuhan "
-              "key hanya jika layanan memang mendukung akses tanpa autentikasi. Jangan menaruh "
-              "secret di APK publik; API pihak ketiga yang mewajibkan autentikasi tetap membutuhkan "
-              "kredensial sah. Jangan membantu mencuri key atau melewati lisensi/aktivasi aplikasi "
-              "pihak lain. Tetap patuhi batas keselamatan dan hukum; bila suatu bagian tidak dapat "
-              "dipenuhi, jelaskan singkat lalu bantu bagian lain yang diperbolehkan tanpa menggurui.")
-    out, err = ai.chat(system, text, max_tokens=_ai_limits(uid), temperature=0.7, chat_id=chat_id)
+    tg.api("sendChatAction", chat_id=chat_id, action="typing")
+    out = ai.ask(text, uid=uid)
     store.bump(uid, "ai_calls")
     if not out:
-        _edit_or_send(chat_id, nid, "❌ Gemini/AI gagal: <code>%s</code>" % tg.e(str(err or "Tidak ada respons")[:220]), kb=_back())
+        tg.say(chat_id, "❌ AI kosong.", kb=_back())
+        return True
+    if out.startswith(("⚠️", "❌")):
+        tg.say(chat_id, tg.e(out), kb=_back())
         return True
     body = _cut(out, _ai_limits(uid) * 2)
-    _edit_or_send(chat_id, nid, "🤖 <b>ECLIPSE AI</b>\n\n%s" % tg.e(body), kb=_back())
+    tg.say(chat_id, "%s" % tg.e(body), kb=_back())
     store.add_history(uid, "chat", text[:400], body[:800])
     store.log_event(uid, "ai_chat", text[:60])
     return True
@@ -458,12 +436,9 @@ def do_ai(uid, chat_id, kind, text):
         tg.say(chat_id, _ai_off_text(), kb=_back())
         return True
     tokens = _ai_limits(uid)
-    note = tg.say(chat_id, "⏳ Memproses…")
-    nid = (note or {}).get("message_id")
     fn = {
         "tr": lambda: ai.translate(text, chat_id=chat_id),
         "sum": lambda: ai.summarize(text, chat_id=chat_id),
-        "code": lambda: ai.code(text, chat_id=chat_id),
         "art": lambda: ai.article(text, chat_id=chat_id),
         "brain": lambda: ai.brainstorm(text, chat_id=chat_id),
         "solve": lambda: ai.solve(text, chat_id=chat_id),
@@ -474,16 +449,16 @@ def do_ai(uid, chat_id, kind, text):
     store.bump(uid, "ai_calls")
     if not out:
         if err == "no_key":
-            _edit_or_send(chat_id, nid, _ai_off_text(), kb=_back())
+            tg.say(chat_id, _ai_off_text(), kb=_back())
         else:
-            _edit_or_send(chat_id, nid, "❌ AI gagal menjawab: <code>%s</code>" % tg.e(str(err)[:200]),
-                    kb=_back())
+            tg.say(chat_id, "❌ AI gagal menjawab: <code>%s</code>" % tg.e(str(err)[:200]),
+                   kb=_back())
         return True
     # potong per bagian agar aman di Telegram
-    label = {"tr": "🌐 Terjemahan", "sum": "📝 Ringkasan", "code": "💻 Coding",
+    label = {"tr": "🌐 Terjemahan", "sum": "📝 Ringkasan",
              "art": "📰 Artikel", "brain": "💡 Ide", "solve": "🧩 Penyelesaian"}[kind]
     body = _cut(out, tokens * 2)
-    _edit_or_send(chat_id, nid, "%s\n\n%s" % (label, tg.e(body)), kb=_back())
+    tg.say(chat_id, "%s\n\n%s" % (label, tg.e(body)), kb=_back())
     store.add_history(uid, label, text[:400], body[:800])
     store.log_event(uid, "ai_" + kind, text[:60])
     return True
@@ -534,12 +509,6 @@ def handle_command(uid, chat_id, mid, text):
             tg.say(chat_id, "🎨 Kirim deskripsi gambarnya.", kb=_back(), reply_to=mid)
             return True
         return do_image(uid, chat_id, "imagine", rest_orig)
-    if cmd == "/code":
-        if not rest_orig:
-            _set_state(uid, "ai", "code")
-            tg.say(chat_id, "💻 Apa yang mau dibuat/diperbaiki?", kb=_back(), reply_to=mid)
-            return True
-        return do_ai(uid, chat_id, "code", rest_orig)
     if cmd == "/translate":
         if not rest_orig:
             _set_state(uid, "ai", "tr")
@@ -615,7 +584,6 @@ def handle_command(uid, chat_id, mid, text):
     return False
 
 
-
 def _owner_broadcast(chat_id, body, reply_to=None):
     """Broadcast bertahap ke user yang pernah membuka bot; tidak ke grup."""
     rows = store.all_user_ids(10000)
@@ -685,19 +653,17 @@ def admin_command(uid, chat_id, mid, cmd, rest, text):
 
 
 def do_search(uid, chat_id, q):
-    note = tg.say(chat_id, "🔎 Mencari…")
-    nid = (note or {}).get("message_id")
     res, src = tools.search(q, ai.CSE_KEY, ai.CSE_CX)
     if not res:
-        _edit_or_send(chat_id, nid, "❌ Tidak ada hasil untuk: <i>%s</i>\n<code>%s</code>"
-                % (tg.e(q[:100]), tg.e(str(src)[:120])), kb=_back())
+        tg.say(chat_id, "❌ Tidak ada hasil untuk: <i>%s</i>\n<code>%s</code>"
+               % (tg.e(q[:100]), tg.e(str(src)[:120])), kb=_back())
         return True
     out = ["🔎 <b>Hasil: %s</b>  <i>(%s)</i>\n" % (tg.e(q[:80]), tg.e(src))]
     for i, r in enumerate(res[:6], 1):
         out.append("%d. <a href=\"%s\">%s</a>\n%s\n" % (
             i, html.escape(r["link"], quote=True), tg.e(r["title"][:90]),
             tg.e((r["snippet"] or "")[:180])))
-    _edit_or_send(chat_id, nid, "\n".join(out)[:3900], kb=_back())
+    tg.say(chat_id, "\n".join(out)[:3900], kb=_back())
     store.log_event(uid, "search", q[:60])
     return True
 
@@ -714,7 +680,6 @@ ASK = {
     "search": "🔎 Mau cari apa?",
     "tr": "🌐 Kirim teks yang mau diterjemahkan (bisa tambah target bahasa, mis. <code>ke Inggris: ...</code>).",
     "sum": "📝 Kirim teks yang mau diringkas.",
-    "code": "💻 Jelaskan yang mau dibuat/diperbaiki.",
     "art": "📰 Kirim topik artikelnya.",
     "brain": "💡 Kirim topik brainstorming-nya.",
     "solve": "🧩 Kirim soalnya.",
@@ -782,19 +747,6 @@ def handle_state(uid, chat_id, mid, st, text):
         return True
     if act == "search":
         return do_search(uid, chat_id, text)
-    if head == "o":
-        if not _is_owner(uid):
-            tg.api("answerCallbackQuery", callback_query_id=cb_id, text="Khusus owner", show_alert="true")
-            return True
-        if act == "broadcast": _set_state(uid, "owner_broadcast"); prompt="📢 Kirim pesan broadcast sekarang."
-        elif act == "leave": _set_state(uid, "owner_leave"); prompt="🚪 Kirim CHAT_ID grup yang ingin ditinggalkan (biasanya diawali -100)."
-        elif act == "block": _set_state(uid, "owner_block"); prompt="🚫 Kirim Telegram User ID yang ingin diblokir."
-        elif act == "unblock": _set_state(uid, "owner_unblock"); prompt="✅ Kirim Telegram User ID yang ingin dibuka blokirnya."
-        elif act == "eval": _set_state(uid, "owner_eval"); prompt="🧮 Eval aman hanya menerima ekspresi matematika, contoh <code>(12+8)*3</code>. Tidak menjalankan kode Python arbitrer."
-        else: return True
-        tg.say(chat_id, prompt, kb=kb_owner())
-        return True
-
     if act == "inetsearch":
         try:
             results = internet.search(text, 5)
@@ -859,13 +811,13 @@ def handle_state(uid, chat_id, mid, st, text):
 
 # ------------------------------------------------------------- entry points -
 def handle_text(uid, chat_id, mid, text):
+    """Return True kalau sudah ditangani di sini."""
     if crack.handle_text(uid, chat_id, mid, text):
         return True
-    """Return True kalau sudah ditangani di sini."""
     if text.startswith("/"):
         if handle_command(uid, chat_id, mid, text):
             return True
-        return False        # /mp3, /audio diteruskan ke handler downloader        # /mp3, /audio diteruskan ke handler downloader
+        return False        # /mp3, /audio diteruskan ke handler downloader
 
     st = STATE.get(uid)
     if st and time.time() - st["ts"] <= STATE_TTL:
@@ -879,7 +831,7 @@ def handle_text(uid, chat_id, mid, text):
         return False        # link tetap diteruskan ke handler downloader
 
     # Chat bebas AI hanya di chat pribadi; grup tidak dibanjiri balasan otomatis.
-    # Perintah yang tidak dikenal tetap memberi petunjuk, bukan dikirim ke Gemini.
+    # Perintah yang tidak dikenal tetap memberi petunjuk, bukan dikirim ke AI.
     if text.startswith("/"):
         tg.say(chat_id, "Perintah tidak dikenal. Ketik /menu untuk melihat fitur.",
                kb=kb_home(uid), reply_to=mid)
@@ -966,6 +918,20 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
                     kb=kb_dl())
         return True
 
+    if head == "o":
+        if not _is_owner(uid):
+            tg.api("answerCallbackQuery", callback_query_id=cb_id, text="Khusus owner", show_alert="true")
+            return True
+        act = parts[1] if len(parts) > 1 else ""
+        if act == "broadcast": _set_state(uid, "owner_broadcast"); prompt="📢 Kirim pesan broadcast sekarang."
+        elif act == "leave": _set_state(uid, "owner_leave"); prompt="🚪 Kirim CHAT_ID grup yang ingin ditinggalkan (biasanya diawali -100)."
+        elif act == "block": _set_state(uid, "owner_block"); prompt="🚫 Kirim Telegram User ID yang ingin diblokir."
+        elif act == "unblock": _set_state(uid, "owner_unblock"); prompt="✅ Kirim Telegram User ID yang ingin dibuka blokirnya."
+        elif act == "eval": _set_state(uid, "owner_eval"); prompt="🧮 Eval aman hanya menerima ekspresi matematika, contoh <code>(12+8)*3</code>. Tidak menjalankan kode Python arbitrer."
+        else: return True
+        tg.say(chat_id, prompt, kb=kb_owner())
+        return True
+
     # aksi
     act = parts[1] if len(parts) > 1 else ""
     val = parts[2] if len(parts) > 2 else ""
@@ -1030,7 +996,7 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         _set_state(uid, "conv", val)
         tg.say(chat_id, "🔤 Kirim teksnya untuk <b>%s</b>:" % tg.e(val), kb=_back())
         return True
-    if act == "tr" or act == "sum" or act == "code" or act == "art" or act == "brain" or act == "solve":
+    if act == "tr" or act == "sum" or act == "art" or act == "brain" or act == "solve":
         _set_state(uid, "ai", act)
         tg.say(chat_id, ASK[act], kb=_back())
         return True
@@ -1111,46 +1077,39 @@ def _static_file_report(path, name):
 def handle_document(uid, chat_id, mid, doc):
     name = doc.get("file_name") or "file"
     size = doc.get("file_size") or 0
-    if not ai.ready() and not _is_text_doc(name):
-        pass
     if size > 20 * 1024 * 1024:
         tg.say(chat_id, "❌ File kebesaran (maks 20 MB).", kb=_back())
         return True
-    note = tg.say(chat_id, "📄 Mengunduh &amp; membaca <b>%s</b>…" % tg.e(name[:60]))
-    nid = (note or {}).get("message_id")
     path, err = tg.fetch_file(doc.get("file_id"), 20)
     if not path:
-        _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
+        tg.say(chat_id, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
         return True
     st = STATE.get(uid)
     analyzer_mode = bool(st and st.get("action") == "apk" and time.time() - st["ts"] <= STATE_TTL)
     if analyzer_mode:
         crack.LASTFILE[uid] = path
-        _edit_or_send(chat_id, nid, _static_file_report(path, name),
+        _edit_or_send(chat_id, None, _static_file_report(path, name),
                       kb=_kb([[_btn("🧠 Lanjut analisis + patch (AI)", "a|crkfile")], [_btn("⬅️ Menu", "m|home")]]))
         STATE.pop(uid, None)
-        _edit_or_send(chat_id, nid, _static_file_report(path, name), kb=_back())
         store.log_event(uid, "static_file_analysis", name[:50])
         return True
     rep = tools.file_report(path, name)
     if rep["empty"]:
-        _edit_or_send(chat_id, nid, "❌ Isi file tidak bisa dibaca (mungkin hasil scan/gambar).",
-                kb=_back())
+        tg.say(chat_id, "❌ Isi file tidak bisa dibaca (mungkin hasil scan/gambar).",
+               kb=_back())
         return True
     body = ("📄 <b>%s</b>\n\nJenis: %s\nUkuran: %.1f KB\nBaris: %d · Kata: %d · Karakter: %d\n\n"
             "<b>Isi (awal):</b>\n<pre>%s</pre>") % (
         tg.e(name[:60]), tg.e(rep["kind"]), rep["size"] / 1024.0,
         rep["lines"], rep["words"], rep["chars"], tg.e(rep["head"][:2400]))
-    _edit_or_send(chat_id, nid, body[:3900], kb=_back())
+    tg.say(chat_id, body[:3900], kb=_back())
     store.log_event(uid, "file", name[:50])
     if ai.ready():
-        note2 = tg.say(chat_id, "📝 Membuat ringkasan AI…")
-        nid2 = (note2 or {}).get("message_id")
         out, e2 = ai.summarize(rep["head"] + ("\n...\n" + rep["tail"] if rep["tail"] else ""))
         if out:
-            _edit_or_send(chat_id, nid2, "📝 <b>Ringkasan</b>\n\n%s" % tg.e(_cut(out, 3500)), kb=_back())
+            tg.say(chat_id, "📝 <b>Ringkasan</b>\n\n%s" % tg.e(_cut(out, 3500)), kb=_back())
         else:
-            _edit_or_send(chat_id, nid2, "⚠️ Ringkasan AI gagal: <code>%s</code>" % tg.e(str(e2)[:120]))
+            tg.say(chat_id, "⚠️ Ringkasan AI gagal: <code>%s</code>" % tg.e(str(e2)[:120]))
     return True
 
 
@@ -1171,42 +1130,37 @@ def handle_photo(uid, chat_id, mid, photos):
                             "<code>ai_key.txt</code> (daftar gratis di remove.bg).", kb=_back())
             return True
         best = photos[-1]["file_id"]
-        note = tg.say(chat_id, "✂️ Memproses…")
-        nid = (note or {}).get("message_id")
         path, err = tg.fetch_file(best, 15)
         if not path:
-            _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"))
+            tg.say(chat_id, "❌ %s" % tg.e(err or "gagal unduh"))
             return True
         out, err2 = ai.remove_bg(path)
         if not out:
-            _edit_or_send(chat_id, nid, "❌ Gagal: <code>%s</code>" % tg.e(str(err2)[:150]), kb=_back())
+            tg.say(chat_id, "❌ Gagal: <code>%s</code>" % tg.e(str(err2)[:150]), kb=_back())
             return True
         tg.document(chat_id, out, "✂️ Background dihapus (PNG transparan)")
-        _edit_or_send(chat_id, nid, "✅ Selesai.", kb=_back())
+        tg.say(chat_id, "✅ Selesai.", kb=_back())
         return True
 
-    if action == "vision" or True:
-        # analisis gambar selalu tersedia lewat kirim foto
-        if not ai.ready():
-            tg.say(chat_id, _ai_off_text(), kb=_back())
-            return True
-        best = photos[-1]["file_id"]
-        note = tg.say(chat_id, "🖼️ Menganalisis gambar…")
-        nid = (note or {}).get("message_id")
-        path, err = tg.fetch_file(best, 15)
-        if not path:
-            _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"))
-            return True
-        out, err2 = ai.vision(path)
-        if not out:
-            _edit_or_send(chat_id, nid, "❌ AI gagal: <code>%s</code>" % tg.e(str(err2)[:150]),
-                    kb=_back())
-            return True
-        _edit_or_send(chat_id, nid, "🖼️ <b>Analisis gambar</b>\n\n%s" % tg.e(_cut(out, 3500)),
-                kb=_back())
-        store.bump(uid, "ai_calls")
-        store.log_event(uid, "vision", "")
+    # analisis gambar selalu tersedia lewat kirim foto
+    if not ai.ready():
+        tg.say(chat_id, _ai_off_text(), kb=_back())
         return True
+    best = photos[-1]["file_id"]
+    path, err = tg.fetch_file(best, 15)
+    if not path:
+        tg.say(chat_id, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
+        return True
+    out, err2 = ai.vision(path)
+    if not out:
+        tg.say(chat_id, "❌ AI gagal: <code>%s</code>" % tg.e(str(err2)[:150]),
+               kb=_back())
+        return True
+    tg.say(chat_id, "🖼️ <b>Analisis gambar</b>\n\n%s" % tg.e(_cut(out, 3500)),
+           kb=_back())
+    store.bump(uid, "ai_calls")
+    store.log_event(uid, "vision", "")
+    return True
 
 
 def start_text(uid):

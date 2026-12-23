@@ -47,3 +47,31 @@ def handle(uid, chat_id, mid, text) -> bool:
 
 def reply(text: str, uid=None) -> str:
     return ds.ask(text, uid=uid)
+
+
+# ---------------------------------------------------------------- tugas -----
+def _simple(inst, text):
+    out = ds.ask(inst + "\n\n" + text)
+    if not out or out.startswith(("⚠️", "❌")):
+        return None, out or "kosong"
+    return out, None
+
+
+def translate(text, chat_id=None, **kw):
+    return _simple("Terjemahkan. Ikuti bahasa target di teks; kalau tidak ada, ke Indonesia. Kirim hasilnya saja.", text)
+
+
+def summarize(text, chat_id=None, **kw):
+    return _simple("Ringkas. Angka, nama, dan istilah dipertahankan persis.", text)
+
+
+def article(text, chat_id=None, **kw):
+    return _simple("Tulis artikel lengkap soal ini.", text)
+
+
+def brainstorm(text, chat_id=None, **kw):
+    return _simple("Kasih daftar ide, minimal 15, urut dari paling praktis.", text)
+
+
+def solve(text, chat_id=None, **kw):
+    return _simple("Pecah soal ini jadi langkah, lalu selesaikan sampai hasil akhir.", text)
