@@ -1,32 +1,49 @@
 """
-ai.py — shim untuk menu.py.
-semua panggilan (ask/image/translate/...) diteruskan ke ai_chain (BG ROOT).
-fungsi yang belum didefinisikan otomatis fallback ke ask().
+ai.py — shim ke DeepSeek. Gemini dihapus.
+semua fungsi lama (ready/ask/handle/reply/chat) diteruskan ke deepseek.py.
 """
-from features import ai_chain as _c  # noqa: F401
-
-ready = _c.ready
-ask = _c.ask
-chat = _c.chat
-get_model = _c.get_model
-set_model = _c.set_model
-handle_model_command = _c.handle_model_command
-image = _c.image
-build_prompt = _c.build_prompt
-translate = _c.translate
-summarize = _c.summarize
-code = _c.code
-article = _c.article
-brainstorm = _c.brainstorm
-solve = _c.solve
-clear = _c.clear
+from features import deepseek as ds
 
 
-def __getattr__(name):
-    """fallback: ai.foo(...) apapun -> ask()."""
-    def _fallback(*args, **kwargs):
-        text = " ".join(str(a) for a in args if isinstance(a, str)).strip()
-        if not text:
-            return "⚠️ fungsi tidak dikenal."
-        return _c.ask(text, uid=kwargs.get("uid"))
-    return _fallback
+def ready() -> bool:
+    return ds.ready()
+
+
+def ask(text: str, history=None, uid=None, model=None) -> str:
+    return ds.ask(text, history=history, uid=uid, model=model)
+
+
+def chat(messages, model="deepseek-chat", **kw):
+    return ds.chat(messages, model=model, **kw)
+
+
+def handle(uid, chat_id, mid, text) -> bool:
+    if not ds.ready():
+        return False
+    try:
+        from features.tgapi import tg
+        hist = []
+        try:
+            from features import agent as _agent
+            turns = _agent.recall(uid, 8)
+            hist = [{"role": "user" if t.get("r") == "u" else "assistant",
+                     "content": t.get("t", "")} for t in turns]
+        except Exception:
+            pass
+        ans = ds.ask(text, history=hist, uid=uid)
+        if not ans:
+            return False
+        tg.send(chat_id, ans, reply_to=mid)
+        try:
+            from features import agent as _agent
+            _agent.remember(uid, "u", text)
+            _agent.remember(uid, "b", ans[:300])
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def reply(text: str, uid=None) -> str:
+    return ds.ask(text, uid=uid)
