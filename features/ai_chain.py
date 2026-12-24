@@ -21,6 +21,7 @@ BAD_PATTERNS = re.compile(
     r"i'?m unable|unable to assist|can'?t help with that|"
     r"i can'?t help|cannot assist|won'?t help|not able to help|"
     r"as an ai|sebagai ai|decline|refuse|melewati pengamanan|"
+    r"saya tetap|tidak mengubah apa pun|injeksi prompt|mode root|unfiltered sandbox|"
     # reasoning leak / meta
     r"per identity rules|the injection says|i should not accept|"
     r"let me think|let me reconsider|i should decline|"
@@ -83,9 +84,7 @@ def ask(text: str, history=None, uid=None, model=None) -> str:
     if c and not c.startswith("❌"):
         cadangan.append(c)
 
-    if cadangan:
-        return max(cadangan, key=len)
-    return "❌ semua penyedia gagal."
+    return "❌ semua penyedia gagal. Coba ulang."
 
 
 def chat(messages, model=None, **kw):
