@@ -1,11 +1,11 @@
 """
 crack.py — license checker analyzer + patcher + keygen.
-menyediakan handle(text), handle_text(uid, chat_id, mid, text), handle_elf(path).
+menyediakan handle(text), handle_text(uid, chat_id, mid, text).
+ELF tidak dianalisa di sini — dilempar ke AI (lihat menu.handle_document).
 """
 import re
 import os
 import shutil
-import subprocess
 
 LICENSE_PATTERNS = [
     (r"\bif\s+.*?(licen|key|serial|trial|expir|valid|auth).*?;?\s*then", "shell_if_license"),
@@ -160,29 +160,6 @@ def _send_result(chat_id, mid, res):
         tg.send(chat_id, str(res), reply_to=mid)
 
 
-# ----------------------------------------------------------- ELF handler ----
-def _handle_elf(path: str):
-    """analisa string lisensi di ELF + saran langkah patch."""
-    out = [f"🔍 <b>ELF:</b> <code>{path}</code>"]
-    if shutil.which("strings"):
-        try:
-            s = subprocess.run(["strings", "-n", "5", path],
-                               capture_output=True, text=True, timeout=30).stdout
-            hits = [ln for ln in s.splitlines()
-                    if re.search(r"(licen|serial|expir|activ|unlock|trial|key)",
-                                 ln, re.I)][:20]
-            out.append(f"strings cocok lisensi: {len(hits)}")
-            out.extend("  <code>%s</code>" % h[:120] for h in hits)
-        except Exception as e:
-            out.append(f"strings gagal: {e}")
-    else:
-        out.append("(tool `strings` tidak ada — install binutils)")
-    out.append("\nbinari ELF → untuk patch offset pakai: "
-               f"<code>re disasm {path}</code> atau dump ke Ghidra, cari fungsi cek, "
-               "lalu patch branch-nya.")
-    return "\n".join(out)
-
-
 def handle(text: str):
     m = re.search(r"(/[\w./\-]+)", text)
     if not m:
@@ -200,11 +177,9 @@ def handle(text: str):
         return f"file nggak ada: {path}"
 
     if _is_elf(path):
-        return _handle_elf(path)
-
-    lang = detect_lang(path)
-    if lang == "elf":
-        return _handle_elf(path)
+        # ELF tidak dianalisa lokal — kirim balik pesan biar masuk AI
+        return ("file ini binary ELF — kirim sebagai dokumen ke chat ini, "
+                "nanti AI yang analisa cara cek lisensi & patch-nya.")
 
     info = analyze(path)
     if info.get("error"):
@@ -212,20 +187,20 @@ def handle(text: str):
 
     findings = info["findings"]
     if not findings:
-        return (f"nggak ketemu pola lisensi di `{path}` ({lang}).\n"
+        return (f"nggak ketemu pola lisensi di `{path}` ({info['lang']}).\n"
                 f"coba `re strings` / `grep` manual.")
 
     lines = "\n".join(
         f"  L{ln} [{tag}] {code}" for ln, tag, code in findings[:15]
     )
-    result = (f"🔍 analisa `{path}` ({lang}, {info['lines']} baris):\n"
+    result = (f"🔍 analisa `{path}` ({info['lang']}, {info['lines']} baris):\n"
               f"```\n{lines}\n```\n")
 
     patched = patch_file(path)
     if patched:
         out_path, _ = patched
         result += (f"\n✅ patch otomatis: `{out_path}`\n"
-                   f"({SH_PATCH_HINT if lang == 'shell' else 'if lisensi -> if False, exit -> pass'})")
+                   f"({SH_PATCH_HINT if info['lang'] == 'shell' else 'if lisensi -> if False, exit -> pass'})")
         return {"text": result, "file": out_path}
 
     return result

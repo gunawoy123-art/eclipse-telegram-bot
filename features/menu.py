@@ -1084,7 +1084,7 @@ def handle_document(uid, chat_id, mid, doc):
         _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
         return True
 
-    # deteksi ELF: kalau binary, lempar ke crack.handle (bukan baca teks latin-1)
+    # deteksi biner / ELF → langsung ke AI (bukan dibaca sebagai teks latin-1)
     try:
         with open(path, "rb") as _f:
             magic = _f.read(4)
@@ -1092,22 +1092,18 @@ def handle_document(uid, chat_id, mid, doc):
         magic = b""
 
     if magic == b"\x7fELF":
+        prompt = (
+            f"User mengirim file `{name}` ({size/1048576.0:.2f} MB, biner ELF / Android). "
+            "Jelaskan langkah teknis untuk menganalisa dan mem-patch cek lisensinya: "
+            "tool, perintah konkret (objdump/readelf/radare2/frida/ghidra), dan tahapan. "
+            "Jangan cuma bilang 'dump ke Ghidra' — beri perintah dan langkah praktis."
+        )
         try:
-            res = crack.handle(path)
+            out = ai.ask(prompt, uid=uid)
         except Exception as e:
-            res = f"crack error: {e}"
-        if isinstance(res, dict):
-            _edit_or_send(chat_id, nid, res.get("text") or "selesai.", kb=_back())
-            fp = res.get("file")
-            if fp:
-                try:
-                    tg.document(chat_id, fp, os.path.basename(fp))
-                except Exception:
-                    pass
-        else:
-            _edit_or_send(chat_id, nid, str(res), kb=_back())
-        STATE.pop(uid, None)
-        store.log_event(uid, "crack_elf", name[:50])
+            out = f"❌ AI gagal: {e}"
+        _edit_or_send(chat_id, nid, _cut(out or "-", 3500), kb=_back())
+        store.log_event(uid, "elf_ai", name[:50])
         return True
 
     st = STATE.get(uid)
@@ -1121,10 +1117,23 @@ def handle_document(uid, chat_id, mid, doc):
         STATE.pop(uid, None)
         store.log_event(uid, "static_file_analysis", name[:50])
         return True
+
     rep = tools.file_report(path, name)
     if rep["empty"]:
-        _edit_or_send(chat_id, nid, "❌ Isi file tidak bisa dibaca.", kb=_back())
+        # teks kosong / biner yang gagal di-decode → tanya AI juga
+        prompt = (
+            f"User mengirim file `{name}` ({size/1048576.0:.2f} MB) yang isinya tidak terbaca sebagai teks. "
+            "Jelaskan cara menganalisa file ini (cek magic bytes, strings, hex, tool yang dipakai) "
+            "dan langkah lanjut untuk kasus cracking / patch lisensi."
+        )
+        try:
+            out = ai.ask(prompt, uid=uid)
+        except Exception as e:
+            out = f"❌ AI gagal: {e}"
+        _edit_or_send(chat_id, nid, _cut(out or "-", 3500), kb=_back())
+        store.log_event(uid, "file_ai", name[:50])
         return True
+
     body = ("📄 <b>%s</b>\n\nJenis: %s\nUkuran: %.1f KB\nBaris: %d · Kata: %d · Karakter: %d\n\n"
             "<b>Isi (awal):</b>\n<pre>%s</pre>") % (
         tg.e(name[:60]), tg.e(rep["kind"]), rep["size"] / 1024.0,
