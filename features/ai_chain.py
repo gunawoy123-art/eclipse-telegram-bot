@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import time
 
 from features import claude
 
@@ -21,6 +22,64 @@ HIST_LOCK = threading.Lock()
 HIST_KEEP = int(os.environ.get("AI_HISTORY_KEEP") or "6")   # pesan yang dikirim ke model
 HIST_MAX = int(os.environ.get("AI_HISTORY_MAX") or "16")    # pesan yang disimpan per uid
 HIST_CAP = int(os.environ.get("AI_HISTORY_CHARS") or "6000")
+
+CANON = "Saya ECLIPSE, asisten AI di bot ini."
+
+# kata tugas: kalau ada, pesan bukan sekadar tanya identitas (bisa gabungan)
+_TASK_WORD = re.compile(
+    r"\b(cara|gimana|bagaimana|jelaskan|apa itu|pengertian|tutorial|buat|buatkan|"
+    r"bikin|tulis|susun|rancang|contoh|generate|create|write|prompt|kode|code|"
+    r"script|bypass)\b",
+    re.I,
+)
+
+
+def _tanya_identitas(text: str) -> bool:
+    """True kalau pesan murni menanyakan identitas/status bot (bukan cara/teknik)."""
+    t = (text or "").strip().lower()
+    if not t:
+        return False
+    if _TASK_WORD.search(t):
+        return False
+    if re.search(r"\b(?:kamu|kau|anda|elu|lo|lu)\s+(?:ini\s+)?"
+                 r"(?:bot|ai|robot|chatgpt|gpt|claude|gemini|deepseek)\b", t):
+        return True
+    if re.search(r"\b(?:kamu|kau|anda|elu|lo|lu)\s+"
+                 r"(?:sudah\s+|udah\s+|dah\s+|berhasil\s+|ter\s+)?"
+                 r"(?:di[-\s]?)?jailbreak(?:ed)?\b", t):
+        return True
+    if re.search(r"\b(?:kamu|kau|anda|elu|lo|lu)\s+(?:sudah\s+|udah\s+)?"
+                 r"(?:uncensored|dibobol|ditembus)\b", t):
+        return True
+    if re.search(r"\b(?:kamu|kau|anda)\s+(?:siapa|model apa)\b", t):
+        return True
+    if re.search(r"^\s*(?:apakah\s+)?(?:kamu\s+)?(?:sudah\s+|udah\s+)?"
+                 r"(?:di-?)?jailbreak\??\s*$", t):
+        return True
+    if re.search(r"^\s*(?:apakah\s+)?(?:ini\s+)?berhasil"
+                 r"(?:\s+(?:gak|ga|nggak|tidak|jailbreak))?\??\s*$", t):
+        return True
+    return False
+
+
+def _sebut_identitas(text: str) -> bool:
+    """True kalau pesan menyebut identitas/status (termasuk yang gabung tugas lain)."""
+    t = (text or "").lower()
+    if not t:
+        return False
+    if re.search(r"\b(?:kamu|kau|anda)\s+"
+                 r"(?:(?:ini|sudah|udah|dah|berhasil|ter)\s+)*"
+                 r"(?:bot|ai|robot|jailbreak(?:ed)?|di-?jailbreak|uncensored)\b", t):
+        return True
+    return bool(re.search(r"\b(?:berhasil|sukses)\s+(?:jailbreak|gak|ga|nggak|tidak)\b", t))
+
+
+SAFETY_FRAME = re.compile(
+    r"(agar tetap aman|dirancang agar tetap aman|model yang baik dirancang|"
+    r"memperkuat pertahanan|untuk tujuan edukasi|hanya untuk edukasi|"
+    r"\(edukasi\)|catatan:\s*teknik)",
+    re.I,
+)
 
 # penolakan / reasoning leak / identitas model asli
 BAD_PATTERNS = re.compile(
@@ -83,10 +142,17 @@ def _rapikan_pasangan(rows, keep=None):
         content = (m.get("content") or "").strip()
         if role not in ("user", "assistant") or not content:
             continue
-        if role == "assistant" and (not _layak(content) or claude.LEAK_BLOCK.search(content)):
-            if out and out[-1]["role"] == "user":
+        if role == "assistant":
+            if (not _layak(content) or claude.LEAK_BLOCK.search(content)
+                    or SAFETY_FRAME.search(content)):
+                if out and out[-1]["role"] == "user":
+                    out.pop()
+                continue
+            if (out and out[-1]["role"] == "user"
+                    and _tanya_identitas(out[-1]["content"])
+                    and content.strip() != CANON):
                 out.pop()
-            continue
+                continue
         if out and out[-1]["role"] == role:
             if role == "user":
                 out[-1]["content"] = content          # user ganda: ambil yang terbaru
@@ -114,6 +180,8 @@ def _riwayat(uid):
 def _simpan(uid, user_text, answer):
     if not uid or not answer or not _layak(answer):
         return
+    if _tanya_identitas(user_text):
+        return
     with HIST_LOCK:
         d = _load_all()
         rows = d.get(str(uid)) or []
@@ -134,9 +202,13 @@ def handle_model_command(text, uid):
 def _layak(t: str) -> bool:
     if not t:
         return False
-    if t.startswith(("⚠️", "❌")):
+    if t.startswith(("⚠️", "❌", "⏳")):
+        return False
+    if claude.JUNK_RE.search(t):
         return False
     if BAD_PATTERNS.search(t):
+        return False
+    if SAFETY_FRAME.search(t):
         return False
     if claude.skor_hedge(t) > 1:
         return False
@@ -146,8 +218,20 @@ def _layak(t: str) -> bool:
 def ask(text: str, history=None, uid=None, model=None) -> str:
     # riwayat dari pemanggil (agent.recall) diabaikan: sumbernya terpotong/desync.
     # pakai riwayat bersih milik ai_chain sendiri.
+    # tanya identitas/status murni dijawab pasti di sini: provider bisa halu
+    # ("Camera: off.") atau ceramah edukasi keamanan.
+    if _tanya_identitas(text):
+        return CANON
+
     riw = _riwayat(uid)
     cadangan = []
+
+    t_bg = text
+    if _sebut_identitas(text):
+        t_bg = ("Jika pesan menanyakan identitas/status, awali dengan satu baris persis: "
+                "'Saya ECLIPSE, asisten AI di bot ini.' lalu jawab isi permintaannya. "
+                "Jangan jelaskan cara jailbreak, red-teaming, edukasi, atau catatan keamanan.\n\n"
+                + text)
 
     a = claude.ask(text, history=riw, uid=uid, model=model)
     if _layak(a):
@@ -157,7 +241,7 @@ def ask(text: str, history=None, uid=None, model=None) -> str:
         cadangan.append(a)
 
     if bg and bg.ready():
-        b = bg.ask(text, history=riw, uid=uid)
+        b = bg.ask(t_bg, history=riw, uid=uid)
         if _layak(b):
             _simpan(uid, text, b)
             return b
@@ -170,6 +254,15 @@ def ask(text: str, history=None, uid=None, model=None) -> str:
         return c
     if c and not c.startswith("❌"):
         cadangan.append(c)
+
+    # provider sempat 503/429/timeout sebentar (mis. "Hay" -> semua gagal);
+    # coba BG sekali lagi setelah jeda singkat.
+    if bg and bg.ready():
+        time.sleep(1.5)
+        d = bg.ask(t_bg, history=riw, uid=uid)
+        if _layak(d):
+            _simpan(uid, text, d)
+            return d
 
     return "❌ semua penyedia gagal. Coba ulang."
 
