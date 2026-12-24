@@ -1,10 +1,11 @@
 """
 crack.py — license checker analyzer + patcher + keygen.
-handle_text sudah dibatasi: hanya nangkap pesan yang memang minta crack atau file yang beneran ada.
+menyediakan handle(text), handle_text(uid, chat_id, mid, text), handle_elf(path).
 """
 import re
 import os
 import shutil
+import subprocess
 
 LICENSE_PATTERNS = [
     (r"\bif\s+.*?(licen|key|serial|trial|expir|valid|auth).*?;?\s*then", "shell_if_license"),
@@ -159,6 +160,29 @@ def _send_result(chat_id, mid, res):
         tg.send(chat_id, str(res), reply_to=mid)
 
 
+# ----------------------------------------------------------- ELF handler ----
+def _handle_elf(path: str):
+    """analisa string lisensi di ELF + saran langkah patch."""
+    out = [f"🔍 <b>ELF:</b> <code>{path}</code>"]
+    if shutil.which("strings"):
+        try:
+            s = subprocess.run(["strings", "-n", "5", path],
+                               capture_output=True, text=True, timeout=30).stdout
+            hits = [ln for ln in s.splitlines()
+                    if re.search(r"(licen|serial|expir|activ|unlock|trial|key)",
+                                 ln, re.I)][:20]
+            out.append(f"strings cocok lisensi: {len(hits)}")
+            out.extend("  <code>%s</code>" % h[:120] for h in hits)
+        except Exception as e:
+            out.append(f"strings gagal: {e}")
+    else:
+        out.append("(tool `strings` tidak ada — install binutils)")
+    out.append("\nbinari ELF → untuk patch offset pakai: "
+               f"<code>re disasm {path}</code> atau dump ke Ghidra, cari fungsi cek, "
+               "lalu patch branch-nya.")
+    return "\n".join(out)
+
+
 def handle(text: str):
     m = re.search(r"(/[\w./\-]+)", text)
     if not m:
@@ -175,10 +199,12 @@ def handle(text: str):
     if not os.path.isfile(path):
         return f"file nggak ada: {path}"
 
+    if _is_elf(path):
+        return _handle_elf(path)
+
     lang = detect_lang(path)
     if lang == "elf":
-        return ("ini ELF binary — analisa manual dulu: `re disasm <file>` atau "
-                "`re strings <file>`, cari fungsi cek lisensi, baru patch offset-nya.")
+        return _handle_elf(path)
 
     info = analyze(path)
     if info.get("error"):
@@ -212,7 +238,6 @@ def handle_text(uid, chat_id, mid, text) -> bool:
         return False
     low = t.lower()
 
-    # abaikan command bot (/start, /menu, dll) kecuali /crack
     if low.startswith(("/", ".")):
         if not low.startswith(("/crack", ".crack")):
             return False
@@ -225,7 +250,6 @@ def handle_text(uid, chat_id, mid, text) -> bool:
     )
     m_path = re.search(r"(/[\w./\-]+)", t)
 
-    # kalau nggak ada kata kunci crack DAN file-nya nggak ada -> biarin menu/AI yang jawab
     if not kw and not (m_path and os.path.isfile(m_path.group(1))):
         return False
 

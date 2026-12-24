@@ -1083,6 +1083,33 @@ def handle_document(uid, chat_id, mid, doc):
     if not path:
         _edit_or_send(chat_id, nid, "❌ %s" % tg.e(err or "gagal unduh"), kb=_back())
         return True
+
+    # deteksi ELF: kalau binary, lempar ke crack.handle (bukan baca teks latin-1)
+    try:
+        with open(path, "rb") as _f:
+            magic = _f.read(4)
+    except Exception:
+        magic = b""
+
+    if magic == b"\x7fELF":
+        try:
+            res = crack.handle(path)
+        except Exception as e:
+            res = f"crack error: {e}"
+        if isinstance(res, dict):
+            _edit_or_send(chat_id, nid, res.get("text") or "selesai.", kb=_back())
+            fp = res.get("file")
+            if fp:
+                try:
+                    tg.document(chat_id, fp, os.path.basename(fp))
+                except Exception:
+                    pass
+        else:
+            _edit_or_send(chat_id, nid, str(res), kb=_back())
+        STATE.pop(uid, None)
+        store.log_event(uid, "crack_elf", name[:50])
+        return True
+
     st = STATE.get(uid)
     analyzer_mode = bool(st and st.get("action") == "apk" and time.time() - st["ts"] <= STATE_TTL)
     if analyzer_mode:
