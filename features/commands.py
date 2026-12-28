@@ -204,9 +204,17 @@ def handle(uid, chat_id, mid, text) -> bool:
     if not cmd:
         return False
 
-    if cmd in ("start", "menu"):
-        target = "/start"
-        return _show_original_menu(uid, chat_id, mid, target)
+    if cmd == "start":
+        try:
+            import menu as _menu
+            if _menu.handle_command(uid, chat_id, mid, text):
+                return True
+        except Exception:
+            pass
+        return _show_original_menu(uid, chat_id, mid, "/start")
+
+    if cmd in ("menu", "help", "profile", "leaderboard"):
+        return _show_original_menu(uid, chat_id, mid, "/" + cmd)
 
     if cmd == "help":
         tg.send(chat_id,

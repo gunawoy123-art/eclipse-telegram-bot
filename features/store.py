@@ -80,6 +80,68 @@ CREATE TABLE IF NOT EXISTS gate(
     at     INTEGER DEFAULT 0,
     until  INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS feedback(
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid      INTEGER,
+    username TEXT DEFAULT '',
+    text     TEXT,
+    ts       INTEGER
+);
+CREATE TABLE IF NOT EXISTS groups(
+    chat_id     INTEGER PRIMARY KEY,
+    title       TEXT DEFAULT '',
+    welcome     TEXT DEFAULT '',
+    leave       TEXT DEFAULT '',
+    rules       TEXT DEFAULT '',
+    antilink    INTEGER DEFAULT 0,
+    antispam    INTEGER DEFAULT 0,
+    antiflood   INTEGER DEFAULT 0,
+    antiforward INTEGER DEFAULT 0,
+    antibot     INTEGER DEFAULT 0,
+    antimedia   INTEGER DEFAULT 0,
+    added       INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS group_members(
+    chat_id    INTEGER,
+    uid        INTEGER,
+    username   TEXT DEFAULT '',
+    first_name TEXT DEFAULT '',
+    joined     INTEGER DEFAULT 0,
+    warns      INTEGER DEFAULT 0,
+    msgs       INTEGER DEFAULT 0,
+    PRIMARY KEY(chat_id, uid)
+);
+CREATE TABLE IF NOT EXISTS group_cmds(
+    chat_id INTEGER,
+    cmd     TEXT,
+    reply   TEXT,
+    PRIMARY KEY(chat_id, cmd)
+);
+CREATE TABLE IF NOT EXISTS group_tags(
+    chat_id INTEGER,
+    tag     TEXT,
+    content TEXT,
+    PRIMARY KEY(chat_id, tag)
+);
+CREATE TABLE IF NOT EXISTS bypass_keys(
+    key     TEXT PRIMARY KEY,
+    created INTEGER DEFAULT 0,
+    note    TEXT DEFAULT '',
+    active  INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS bypass_log(
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid    INTEGER,
+    ts     INTEGER,
+    kind   TEXT,
+    url    TEXT,
+    result TEXT
+);
+CREATE TABLE IF NOT EXISTS referrals(
+    uid     INTEGER PRIMARY KEY,
+    ref_uid INTEGER,
+    ts      INTEGER
+);
 CREATE INDEX IF NOT EXISTS idx_hist_uid ON history(uid, ts);
 CREATE INDEX IF NOT EXISTS idx_act_uid  ON activity(uid, ts);
 """
@@ -119,6 +181,14 @@ def _exec(sql, args=(), fetch=None):
 
 
 # ------------------------------------------------------------------ users ---
+def query(sql, args=(), fetch=None):
+    """Helper SQL publik untuk modul lain (menu V6 / grup)."""
+    try:
+        return _exec(sql, args, fetch=fetch)
+    except Exception:
+        return None if fetch != "all" else []
+
+
 def touch_user(uid, username="", first_name=""):
     now = int(time.time())
     row = get_user(uid)

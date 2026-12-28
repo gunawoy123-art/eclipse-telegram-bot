@@ -14,6 +14,8 @@ import store
 import security
 from features import ai, tools, internet, game
 from features.tgapi import tg
+from features import menu_v6
+from features import menu_toolz
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 
@@ -71,17 +73,7 @@ def _ai_limits(uid):
 
 # ------------------------------------------------------------- keyboards ----
 def kb_home(uid):
-    rows = [
-        [_btn("🤖 AI", "m|ai"), _btn("📥 Downloader", "m|dl")],
-        [_btn("🌐 Internet", "m|internet"), _btn("🎮 Game", "m|game")],
-        [_btn("🛠️ Tools", "m|tools"), _btn("🎨 Kreatif", "m|creative")],
-        [_btn("💬 Groups", "m|sec"), _btn("👤 User", "m|user")],
-        [_btn("⚡ Main", "m|homeinfo"), _btn("👑 Owner", "m|owner")],
-        [{"text": "🌍 Join Group", "url": os.getenv("JOIN_URL", "https://t.me/")},
-         {"text": "💌 Owner", "url": os.getenv("OWNER_URL", "https://t.me/Silence_mex")}],
-        [_btn("☕ Donate", "m|donate")],
-    ]
-    return _kb(rows)
+    return menu_v6.root_kb(uid)
 
 
 def kb_tools():
@@ -468,12 +460,19 @@ def handle_command(uid, chat_id, mid, text):
     cmd, _, rest = low.partition(" ")
     rest_orig = text[len(cmd):].strip()
 
+    if menu_v6.handle_command(uid, chat_id, mid, text):
+        return True
+
     if cmd in ("/menu", "/start"):
+        if rest.startswith("ref_"):
+            menu_v6.record_referral(uid, rest)
+        home = menu_v6.home_text(uid)
+        fair_kb = menu_v6.root_kb(uid)
         if os.path.isfile(MENU_VIDEO):
-            if not tg.video(chat_id, MENU_VIDEO, caption=HOME, kb=kb_home(uid), reply_to=mid):
-                tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
+            if not tg.video(chat_id, MENU_VIDEO, caption=home, kb=fair_kb, reply_to=mid):
+                tg.say(chat_id, home, kb=fair_kb, reply_to=mid)
         else:
-            tg.say(chat_id, HOME, kb=kb_home(uid), reply_to=mid)
+            tg.say(chat_id, home, kb=fair_kb, reply_to=mid)
         return True
     if cmd == "/help":
         tg.say(chat_id, HELP_TEXT, kb=kb_home(uid), reply_to=mid)
@@ -824,6 +823,14 @@ def handle_text(uid, chat_id, mid, text):
             return True
         return False
 
+    try:
+        _v6_res = menu_toolz.handle_text_input(uid, chat_id, mid, text)
+        if _v6_res is not False:
+            return True
+    except Exception as _exc:
+        tg.say(chat_id, "❌ Gagal proses: %s" % tg.e(str(_exc)[:150]), kb=_back())
+        return True
+
     st = STATE.get(uid)
     if st and time.time() - st["ts"] <= STATE_TTL:
         STATE.pop(uid, None)
@@ -843,6 +850,8 @@ def handle_text(uid, chat_id, mid, text):
 
 
 def handle_callback(uid, chat_id, mid, data, cb_id):
+    if menu_v6.handle_callback(uid, chat_id, mid, data, cb_id):
+        return True
     if data.startswith("a|crk"):
         try:
             if crack.handle_callback(uid, chat_id, mid, data, cb_id):
@@ -889,7 +898,7 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
         sec = parts[1] if len(parts) > 1 else "home"
         sub = parts[2] if len(parts) > 2 else ""
         if sec in ("home", "homeinfo"):
-            _edit_or_send(chat_id, mid, HOME, kb=kb_home(uid))
+            _edit_or_send(chat_id, mid, menu_v6.home_text(uid), kb_home(uid))
         elif sec == "user":
             run_action(uid, chat_id, "profile", None, mid=mid)
         elif sec == "owner":
@@ -1037,6 +1046,16 @@ def handle_callback(uid, chat_id, mid, data, cb_id):
     return True
 
 
+def handle_video(uid, chat_id, mid, video):
+    try:
+        if menu_toolz.handle_video(uid, chat_id, mid, video):
+            return True
+    except Exception as _exc:
+        tg.say(chat_id, "❌ Gagal proses video: %s" % tg.e(str(_exc)[:150]), kb=_back())
+        return True
+    return False
+
+
 def _static_file_report(path, name):
     size = os.path.getsize(path)
     digest = hashlib.sha256()
@@ -1072,6 +1091,12 @@ def _static_file_report(path, name):
 
 
 def handle_document(uid, chat_id, mid, doc):
+    try:
+        if menu_toolz.handle_document(uid, chat_id, mid, doc):
+            return True
+    except Exception as _exc:
+        tg.say(chat_id, "❌ Gagal proses file: %s" % tg.e(str(_exc)[:150]), kb=_back())
+        return True
     name = doc.get("file_name") or "file"
     size = doc.get("file_size") or 0
     if size > 20 * 1024 * 1024:
@@ -1155,6 +1180,12 @@ def _is_text_doc(name):
 
 
 def handle_photo(uid, chat_id, mid, photos):
+    try:
+        if menu_toolz.handle_photo(uid, chat_id, mid, photos):
+            return True
+    except Exception as _exc:
+        tg.say(chat_id, "❌ Gagal proses foto: %s" % tg.e(str(_exc)[:150]), kb=_back())
+        return True
     st = STATE.get(uid)
     action = st["action"] if st and time.time() - st["ts"] <= STATE_TTL else None
     if st:
