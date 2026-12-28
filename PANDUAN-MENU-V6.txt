@@ -1,0 +1,87 @@
+# PANDUAN MENU V6 — ECLIPSE TELEGRAM BOT
+
+Patch ini mengganti menu lama dengan menu ROOT baru sesuai struktur V6.
+
+## Teks ROOT (/start · /menu)
+Video clip menu_video.mp4 tetap dikirim duluan, caption-nya:
+
+    🐶 More than just a bot, ECLIPSE is here for you!.
+
+    🐶 Owner: @Gurih_e
+    👥 Pengguna: <jumlah semua user di DB>
+    ⚒️ Total Fitur: <jumlah fitur>
+    💨 Latensi: <ms dari getMe>
+    🏃 Uptime: <dari bot start>
+
+    🐶 YOUR INFO
+    👤 Name: @username / nama
+    🌟 Status: Admin / Raja / Gratis
+
+    Developed by @Gurih_e
+
+- Status: Admin = ada di admins.txt / ADMIN_IDS / OWNER_ID,
+  Raja = user premium, sisanya Gratis.
+- Uptime dihitung sejak proses bot jalan (reset tiap restart/redeploy).
+- Latensi diambil dari waktu round-trip panggilan Telegram API getMe.
+- Total Fitur dihitung otomatis dari registry aksi di features/menu_v6.py.
+
+## ROOT keyboard
+🏠 Main | 🛠 Tools
+🔓 Bypass | 👥 Group
+👤 User | 📊 Status
+⚙️ Settings | ❓ Help
+📮 Feedback
+👑 Admin (cuma muncul kalau user_id-nya admin)
+
+## Command list (sudah didaftarkan ke setMyCommands)
+/start    - mulai
+/menu     - buka menu utama
+/main     - panel main
+/tools    - alat
+/bypass   - bypass link
+/group    - panel grup
+/user     - panel user
+/status   - status bot
+/settings - pengaturan
+/help     - bantuan
+/feedback - kirim saran
+/admin    - panel admin (khusus admin)
+
+## Struktur menu
+- MAIN: Ringkasan, Quick actions, Info, Leaderboard
+- TOOLS: Search, Download, Analisis, Convert, Image, Text, Crypto, Network,
+  Informasi Game (ML / FF / Blood Strike), Dev
+- BYPASS: Shortener, File-host, Video-link, Ad-strip, Mirror / proxy
+- GROUP: Welcome, Rules, Anti (6 toggle), Moderasi, Tags, Custom cmd, Stat grup
+- USER: Profil, Tier, Quota, Referral, Riwayat, Afiliasi, Preferensi
+- STATUS: Uptime/Latensi, User aktif (admin)
+- SETTINGS: Bahasa, Notifikasi, Format download, Kualitas, Hapus riwayat, Privasi mode
+- HELP: Cara pakai, Cara bypass link, Laporkan bug, Kontak admin, Changelog
+- FEEDBACK: /feedback <teks> → disimpan ke tabel feedback + dikirim ke chat owner
+- ADMIN: User list, Stats, Ban/unban, Bergabung, Broadcast, Maintenance mode,
+  Manage API key bypass, Log bypass, Backup/restore DB, Test semua endpoint
+
+## File yang ditambah / diubah
+- features/menu_v6.py      → teks, keyboard, routing callback, home/ROOT
+- features/menu_toolz.py   → fitur MAIN + TOOLS (search, download, convert, image, text, crypto, network, game, dev)
+- features/menu_toolz2.py  → BYPASS, GROUP, USER, STATUS, SETTINGS, HELP, FEEDBACK, ADMIN
+- features/v6reg.py        → registry aksi + helper
+- features/v6state.py      → penyimpanan state input menu V6
+- features/group_v6.py     → fitur grup (welcome/leave, rules, anti-*, moderasi, tags, custom cmd)
+- features/menu.py         → menyambungkan menu V6 (gambar video clip tetap dipakai)
+- features/commands.py     → /start /menu /help /profile /leaderboard diarahkan ke menu baru
+- features/store.py        → tabel baru: feedback, groups, group_members, group_cmds,
+                             group_tags, bypass_keys, bypass_log, referrals + helper query()
+- bot.py                   → daftar command baru + hook pesan grup & video
+- requirements.txt         → Pillow, pymupdf, pillow-heif, cryptography, PyYAML
+- Dockerfile / nixpacks.toml → tesseract-ocr (+ind), whois, iputils-ping, traceroute
+- .env.example             → OWNER_USERNAME=Gurih_e
+
+## Environment variable baru (opsional)
+OWNER_USERNAME=Gurih_e     → username owner yang tampil di menu & footer
+
+## Deploy
+1. Upload semua file di zip ini ke repo GitHub (timpa file lama, tambahkan yang baru).
+2. Railway build ulang otomatis (pakai Dockerfile).
+3. Tabel DB baru dibuat otomatis saat bot start (store.init()).
+4. Cek /start → harus muncul video + caption baru + tombol ROOT.

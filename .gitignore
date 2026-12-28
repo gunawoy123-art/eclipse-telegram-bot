@@ -20,3 +20,6 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+
+# file sementara menu v6
+tmp_v6/

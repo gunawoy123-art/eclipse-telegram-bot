@@ -46,6 +46,7 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ffmpeg ca-certificates bash procps \
+        tesseract-ocr tesseract-ocr-ind whois iputils-ping traceroute \
  && rm -rf /var/lib/apt/lists/*
 
 # biner server Bot API lokal (hasil kompilasi tahap 1)

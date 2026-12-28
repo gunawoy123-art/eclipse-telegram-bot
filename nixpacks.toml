@@ -1,5 +1,5 @@
 [phases.setup]
-aptPkgs = ["ffmpeg", "curl", "unzip"]
+aptPkgs = ["ffmpeg", "curl", "unzip", "tesseract-ocr", "tesseract-ocr-ind", "whois", "iputils-ping", "traceroute"]
 
 [phases.install]
 cmds = [

@@ -2,3 +2,8 @@ requests
 yt-dlp>=2026.12.12
 yt-dlp-ejs
 bgutil-ytdlp-pot-provider
+Pillow
+pymupdf
+pillow-heif
+cryptography
+PyYAML

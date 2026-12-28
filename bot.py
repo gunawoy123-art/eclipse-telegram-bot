@@ -494,17 +494,18 @@ def log(msg):
 
 def register_commands():
     cmds = [
-        {"command": "start",       "description": "memulai"},
-        {"command": "menu",        "description": "semua perintah"},
-        {"command": "imagine",     "description": "buat gambar"},
-        {"command": "code",        "description": "bantu coding"},
-        {"command": "translate",   "description": "terjemah"},
-        {"command": "summarize",   "description": "ringkas"},
-        {"command": "analyze",     "description": "analisis file"},
-        {"command": "search",      "description": "cari info"},
-        {"command": "profile",     "description": "profilmu"},
-        {"command": "leaderboard", "description": "peringkat"},
-        {"command": "help",        "description": "bantuan"},
+        {"command": "start",    "description": "mulai"},
+        {"command": "menu",     "description": "buka menu utama"},
+        {"command": "main",     "description": "panel main"},
+        {"command": "tools",    "description": "alat"},
+        {"command": "bypass",   "description": "bypass link"},
+        {"command": "group",    "description": "panel grup"},
+        {"command": "user",     "description": "panel user"},
+        {"command": "status",   "description": "status bot"},
+        {"command": "settings", "description": "pengaturan"},
+        {"command": "help",     "description": "bantuan"},
+        {"command": "feedback", "description": "kirim saran"},
+        {"command": "admin",    "description": "panel admin (khusus admin)"},
     ]
     res = api("setMyCommands", commands=json.dumps(cmds))
     log("[commands] register -> %s" % ("ok" if res else "gagal"))
@@ -1476,6 +1477,15 @@ def handle_message(msg):
             send(chat_id, "⚠️ Terlalu banyak pesan sekaligus. Tunggu sebentar ya.")
         return
 
+    chat_type = (chat.get("type") or "").lower()
+    if chat_type in ("group", "supergroup"):
+        try:
+            from features import group_v6
+            if group_v6.handle_group_message(msg, chat, uid, chat_id, mid, text):
+                return
+        except Exception:
+            log("[group] %s" % traceback.format_exc()[:300])
+
     if msg.get("document"):
         doc = msg["document"]
         cap = (msg.get("caption") or "").strip()
@@ -1504,6 +1514,13 @@ def handle_message(msg):
         except Exception:
             log("[photo] %s" % traceback.format_exc()[:300])
         return
+
+    if msg.get("video"):
+        try:
+            if menu.handle_video(uid, chat_id, mid, msg["video"]):
+                return
+        except Exception:
+            log("[video] %s" % traceback.format_exc()[:300])
 
     if not text:
         return
