@@ -1,9 +1,5 @@
 # features/ai.py
-"""Shim AI untuk menu.py.
-
-Semua fungsi diambil dari features.ai_chain dengan fallback aman
-supaya import bot tidak pernah gagal karena atribut hilang.
-"""
+"""Shim AI untuk menu.py  aman kalau salah satu atribut ai_chain hilang."""
 import urllib.parse
 from features import ai_chain as _c
 
@@ -16,7 +12,7 @@ def _fallback_ask(*args, **kwargs):
             text = a.strip()
             break
     if not text:
-        return "⚠️ tidak ada teks untuk diproses."
+        return " tidak ada teks untuk diproses."
     return _c.ask(text, uid=uid)
 
 
@@ -91,4 +87,4 @@ def clear(uid=None) -> str:
     fn = getattr(_c, "clear", None)
     if callable(fn):
         return fn(uid=uid)
-    return "🧹 Riwayat dibersihkan."
+    return " Riwayat dibersihkan."
